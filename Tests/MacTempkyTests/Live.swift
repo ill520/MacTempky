@@ -14,7 +14,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         delegate.applicationDidFinishLaunching(n)
         let panels = NSApp.windows.filter { $0 is NSPanel && $0.styleMask.contains(.nonactivatingPanel) }
-        strip = panels.first { $0.frame.width < 48 }
+        strip = panels.first { min($0.frame.width, $0.frame.height) < 48 }
         card = panels.first { $0.frame.size == PanelLayout.cardSize }
         precondition(strip.isVisible && !strip.canBecomeKey && !card.canBecomeKey)
         advance(after: 0.55)
@@ -32,6 +32,48 @@ final class LiveTest: NSObject, NSApplicationDelegate {
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
             strip.sendEvent(event)
         }
+    }
+
+    private func testDocking() {
+        let keys = ["panel.display", "panel.position", "panel.edge"]
+        let defaults = UserDefaults.standard
+        let before = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
+        func send(_ type: NSEvent.EventType, at point: CGPoint) {
+            let event = NSEvent.mouseEvent(with: type, location: strip.convertPoint(fromScreen: point),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: strip.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 1)!
+            strip.sendEvent(event)
+        }
+        let area = strip.screen!.visibleFrame
+        let middle = CGPoint(x: area.midX, y: area.midY)
+        let cases: [(PanelEdge, CGPoint)] = [
+            (.left, CGPoint(x: area.minX + 1, y: area.midY)),
+            (.top, CGPoint(x: area.midX, y: area.maxY - 1)),
+            (.bottom, CGPoint(x: area.midX, y: area.minY + 1)),
+            (.right, CGPoint(x: area.maxX - 1, y: area.midY))
+        ]
+        for (edge, destination) in cases {
+            send(.leftMouseDown, at: CGPoint(x: strip.frame.midX, y: strip.frame.midY))
+            send(.leftMouseDragged, at: middle)
+            precondition(strip.frame.contains(middle) && !card.isVisible)
+            send(.leftMouseDragged, at: destination)
+            send(.leftMouseUp, at: destination)
+            precondition(card.isVisible && !card.isKeyWindow)
+            precondition(area.contains(strip.frame) && area.contains(card.frame))
+            precondition(!strip.frame.intersects(card.frame))
+            precondition((strip.frame.width > strip.frame.height) == edge.horizontal)
+            precondition(defaults.string(forKey: "panel.edge") == edge.rawValue)
+            let bar = strip.contentView!.subviews.first { $0 is GlowView }!
+            precondition((bar.frame.width > bar.frame.height) == edge.horizontal)
+            if edge == .bottom {
+                let restored = PanelController()
+                restored.show()
+                defer { restored.close() }
+                precondition(NSApp.windows.contains { $0 !== strip && $0.isVisible && $0.frame == strip.frame })
+            }
+        }
+        print("PASS 四边拖动、横竖切换、程序坞与菜单栏可用区、固定面板和恢复停靠位置")
     }
 
     private func step() {
@@ -76,6 +118,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
                 center.post(name: NSWorkspace.didWakeNotification, object: nil)
                 advance(after: 1.2)
             } else if stage == 5 {
+                testDocking()
                 clickStrip()
                 precondition(!card.isVisible)
                 clickStrip()

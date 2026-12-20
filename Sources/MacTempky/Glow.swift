@@ -97,6 +97,7 @@ final class GlowView: NSView {
     private let interior = CALayer()
     private let fill = CALayer()
     private let light = CALayer()
+    private let glass = CAGradientLayer()
     private let bolt = CALayer()
     private let missing = CAShapeLayer()
 
@@ -106,12 +107,21 @@ final class GlowView: NSView {
         layer?.addSublayer(shell)
         shell.masksToBounds = true
         shell.addSublayer(interior)
-        interior.backgroundColor = NSColor(srgbRed: 0.055, green: 0.075, blue: 0.13, alpha: 1).cgColor
+        interior.masksToBounds = true
+        interior.backgroundColor = NSColor(srgbRed: 0.055, green: 0.075, blue: 0.13, alpha: 0.94).cgColor
         interior.addSublayer(fill)
         fill.anchorPoint = .zero
         fill.masksToBounds = true
         fill.addSublayer(bolt)
         interior.addSublayer(light)
+        // A narrow specular reflection along the glass, kept inside the rim.
+        glass.startPoint = CGPoint(x: 0, y: 0.5)
+        glass.endPoint = CGPoint(x: 1, y: 0.5)
+        glass.colors = [CGColor(gray: 1, alpha: 0.08), CGColor(gray: 1, alpha: 0.32),
+                        CGColor(gray: 1, alpha: 0), CGColor(gray: 0, alpha: 0.14),
+                        CGColor(gray: 1, alpha: 0.12)]
+        glass.locations = [0, 0.14, 0.44, 0.85, 1]
+        interior.addSublayer(glass)
         interior.addSublayer(missing)
         missing.strokeColor = CGColor(gray: 0.65, alpha: 1)
         missing.fillColor = nil
@@ -151,7 +161,25 @@ final class GlowView: NSView {
 
     override func layout() {
         super.layout()
-        if bounds != shell.frame { refresh(animated: false) }
+        guard bounds.size != drawnSize else { return }
+        if bounds.width == drawnSize.height && bounds.height == drawnSize.width {
+            // Reorient the entire assembly without interrupting an in-flight temperature change.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            orientShell()
+            CATransaction.commit()
+        } else {
+            refresh(animated: false)
+        }
+    }
+
+    private var drawnSize = CGSize.zero
+
+    private func orientShell() {
+        drawnSize = bounds.size
+        shell.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        let horizontal = bounds.width > bounds.height
+        shell.setAffineTransform(horizontal ? CGAffineTransform(rotationAngle: -.pi / 2) : .identity)
     }
 
     // 每次采样只提交终点，由合成器完成图层过渡。所有子层坐标从左下角算起。
@@ -164,11 +192,18 @@ final class GlowView: NSView {
         let hot = motion.electric && !paused
         let power = motion.intensity(at: .infinity)
         let duration = animated && !paused ? motion.duration : 0
-        let rim = min(bounds.width / 4, max(1 / (window?.backingScaleFactor ?? 2), bounds.width * 0.06))
-
-        shell.frame = bounds
+        // Keep the texture, fill and lightning in one coordinate system. A quarter turn
+        // maps bottom-to-top to left-to-right without stretching the arc.
+        let width = min(bounds.width, bounds.height)
+        let height = max(bounds.width, bounds.height)
+        let rim = min(width / 4, max(1 / (window?.backingScaleFactor ?? 2), width * 0.06))
+        shell.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        orientShell()
+        shell.cornerRadius = width / 2
         interior.frame = shell.bounds.insetBy(dx: rim, dy: rim)
         let box = interior.bounds
+        interior.cornerRadius = box.width / 2
+        glass.frame = box
         light.frame = box
         bolt.frame = box
         missing.frame = box
@@ -263,7 +298,10 @@ final class GlowView: NSView {
             let width = CGFloat(i)
             c.setLineWidth(width)
             c.setAlpha(0.46 / width)
-            c.stroke(box.insetBy(dx: width / 2, dy: width / 2))
+            let rect = box.insetBy(dx: width / 2, dy: width / 2)
+            c.addPath(CGPath(roundedRect: rect, cornerWidth: rect.width / 2,
+                             cornerHeight: rect.width / 2, transform: nil))
+            c.strokePath()
         }
     }
 

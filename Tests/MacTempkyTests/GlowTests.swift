@@ -82,6 +82,35 @@ func runGlowTests() {
     precondition(pixels(130) == pixels(150))
     let a = pixels(100), b = pixels(100, 15)
     precondition(a != b)
+    func alpha(_ x: Int, _ y: Int) -> UInt8 { a[(y * width + x) * 4 + 3] }
+    for x in [4, 21] {
+        for y in [4, 231] { precondition(alpha(x, y) == 0) }
+    }
+    precondition(alpha(13, 6) > 240 && alpha(13, 230) > 240)
+
+    // A single view must survive repeated orientation changes at a constant reading.
+    let gauge = GlowView(frame: rect)
+    gauge.update(65)
+    for horizontal in [true, false, true] {
+        gauge.frame = CGRect(origin: .zero, size: horizontal ? CGSize(width: 228, height: 18) : rect.size)
+        gauge.layoutSubtreeIfNeeded()
+        let shell = gauge.layer!.sublayers!.first!
+        let inner = shell.sublayers!.first!
+        let fill = inner.sublayers!.first!
+        precondition(shell.cornerRadius == 9 && inner.cornerRadius == inner.bounds.width / 2)
+        precondition(shell.masksToBounds && inner.masksToBounds)
+        let filled = fill.convert(fill.bounds, to: gauge.layer!)
+        if horizontal {
+            precondition(filled.minX < 2 && abs(filled.maxX - 114) < 0.01)
+        } else {
+            precondition(filled.minY < 2 && abs(filled.maxY - 114) < 0.01)
+        }
+    }
+    gauge.update(90)
+    gauge.frame = rect
+    gauge.layoutSubtreeIfNeeded()
+    let movingFill = gauge.layer!.sublayers![0].sublayers![0].sublayers![0]
+    precondition(movingFill.animation(forKey: "bounds") != nil)
     for y in 0..<height {
         for x in 0..<width {
             let offset = ((height - 1 - y) * width + x) * 4

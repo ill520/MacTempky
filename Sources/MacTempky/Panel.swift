@@ -18,30 +18,84 @@ enum PanelMode {
     }
 }
 
+enum PanelEdge: String, CaseIterable {
+    case right, left, top, bottom
+
+    var horizontal: Bool { self == .top || self == .bottom }
+
+    func distance(to point: CGPoint, in area: CGRect) -> CGFloat {
+        switch self {
+        case .left: return max(0, point.x - area.minX)
+        case .right: return max(0, area.maxX - point.x)
+        case .top: return max(0, area.maxY - point.y)
+        case .bottom: return max(0, point.y - area.minY)
+        }
+    }
+
+    func nearest(to point: CGPoint, in area: CGRect) -> Self {
+        // At a corner keep the current orientation until the other edge wins clearly.
+        let best = Self.allCases.min { $0.distance(to: point, in: area) < $1.distance(to: point, in: area) }!
+        return distance(to: point, in: area) <= best.distance(to: point, in: area) + 10 ? self : best
+    }
+
+    func fraction(at point: CGPoint, in area: CGRect) -> CGFloat {
+        let ratio = horizontal ? (point.x - area.minX) / max(1, area.width)
+                               : (point.y - area.minY) / max(1, area.height)
+        return min(1, max(0, ratio))
+    }
+}
+
 struct PanelLayout {
     static let cardSize = CGSize(width: 262, height: 222)
     let handle: CGRect
     let bar: CGRect
     let card: CGRect
 
-    init(visible: CGRect, screen: CGSize, millimeters: CGSize, scale: CGFloat, fraction: CGFloat) {
+    init(visible: CGRect, screen: CGSize, millimeters: CGSize, scale: CGFloat, fraction: CGFloat,
+         edge: PanelEdge = .right, floatingAt point: CGPoint? = nil) {
         // Match the display orientation even when EDID reports the unrotated dimensions.
         let rotated = (screen.width > screen.height) != (millimeters.width > millimeters.height)
         let mm = rotated ? millimeters.width : millimeters.height
         let density = screen.height / mm
         let pointsPerMM = (1...16).contains(density) ? density : 4
         func snapped(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
-        let width = max(3, snapped(1.5 * pointsPerMM))
-        let height = min(visible.height, snapped(20 * pointsPerMM))
-        let target = visible.minY + visible.height * min(1, max(0, fraction))
-        func bottom(_ h: CGFloat) -> CGFloat {
-            let margin = min(6, max(0, (visible.height - h) / 2))
-            return min(visible.maxY - h - margin, max(visible.minY + margin, snapped(target - h / 2)))
+        // Leave the outermost pixels to system gestures, including the hidden Dock.
+        let area = visible.insetBy(dx: 3, dy: 3)
+        let across = max(3, snapped(1.5 * pointsPerMM)) + 8
+        let length = min(edge.horizontal ? area.width : area.height, snapped(20 * pointsPerMM))
+        let w = edge.horizontal ? length : across
+        let h = edge.horizontal ? across : length
+        let t = min(1, max(0, fraction))
+        func clamped(_ rect: CGRect) -> CGRect {
+            var result = rect
+            result.origin.x = max(area.minX, min(area.maxX - rect.width, snapped(rect.minX)))
+            result.origin.y = max(area.minY, min(area.maxY - rect.height, snapped(rect.minY)))
+            return result
         }
-        handle = CGRect(x: visible.maxX - width - 8, y: bottom(height), width: width + 8, height: height)
-        bar = CGRect(x: 4, y: 0, width: width, height: height)
+        var x = visible.minX + t * visible.width - w / 2
+        var y = visible.minY + t * visible.height - h / 2
+        switch edge {
+        case .left: x = area.minX
+        case .right: x = area.maxX - w
+        case .top: y = area.maxY - h
+        case .bottom: y = area.minY
+        }
+        if let point {
+            x = point.x - w / 2
+            y = point.y - h / 2
+        }
+        handle = clamped(CGRect(x: x, y: y, width: w, height: h))
+        bar = CGRect(x: 0, y: 0, width: w, height: h)
+            .insetBy(dx: edge.horizontal ? 0 : 4, dy: edge.horizontal ? 4 : 0)
         let size = Self.cardSize
-        card = CGRect(x: handle.minX - 8 - size.width, y: bottom(size.height), width: size.width, height: size.height)
+        var origin = CGPoint(x: handle.midX - size.width / 2, y: handle.midY - size.height / 2)
+        switch edge {
+        case .left: origin.x = handle.maxX + 8
+        case .right: origin.x = handle.minX - 8 - size.width
+        case .top: origin.y = handle.minY - 8 - size.height
+        case .bottom: origin.y = handle.maxY + 8
+        }
+        card = clamped(CGRect(origin: origin, size: size))
     }
 }
 
@@ -100,11 +154,14 @@ private class PanelSurface: NSView {
         if event.modifierFlags.contains(.control) {
             rightMouseDown(with: event)
         } else {
-            controller?.beginDrag()
+            controller?.beginDrag(at: globalPoint(event), from: self)
         }
     }
-    override func mouseDragged(with event: NSEvent) { controller?.drag() }
-    override func mouseUp(with event: NSEvent) { controller?.endDrag() }
+    private func globalPoint(_ event: NSEvent) -> CGPoint {
+        event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+    }
+    override func mouseDragged(with event: NSEvent) { controller?.drag(to: globalPoint(event)) }
+    override func mouseUp(with event: NSEvent) { controller?.endDrag(at: globalPoint(event)) }
     override func rightMouseDown(with event: NSEvent) { controller?.menu(event, in: self) }
     override func accessibilityPerformPress() -> Bool {
         controller?.toggle()
@@ -217,8 +274,11 @@ final class PanelController: NSObject {
     private var latest: Reading?
     private var display = UserDefaults.standard.string(forKey: "panel.display")
     private var position = UserDefaults.standard.object(forKey: "panel.position") as? Double ?? 0.5
+    private var edge = PanelEdge(rawValue: UserDefaults.standard.string(forKey: "panel.edge") ?? "") ?? .right
     private var press: CGPoint?
-    private var initialCenter: CGFloat = 0
+    private var grabOffset = CGPoint.zero
+    private var originEdge = PanelEdge.right
+    private var fromStrip = false
     private var dragging = false
     private var inMenu = false
 
@@ -237,6 +297,8 @@ final class PanelController: NSObject {
         cardWindow.hasShadow = true
         NotificationCenter.default.addObserver(self, selector: #selector(reposition),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reposition),
+            name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
     }
 
     func show() {
@@ -247,12 +309,15 @@ final class PanelController: NSObject {
     func close() {
         NSObject.cancelPreviousPerformRequests(withTarget: self)
         NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         cardWindow.close()
         stripWindow.close()
     }
 
     func update(_ reading: Reading) {
         latest = reading
+        // Recheck the work area on the existing sampling cadence when Dock settings change.
+        if !dragging, stripWindow.isVisible { reposition() }
         glow.update(reading.peak)
         handle.setAccessibilityValue(reading.peak.map { String(format: "%.1f°C", $0) } ?? "不可用")
         if mode.expanded { detail.update(reading) }
@@ -264,14 +329,24 @@ final class PanelController: NSObject {
     }
 
     @objc private func reposition() {
+        guard !dragging else { return }
         guard let screen = NSScreen.screens.first(where: { $0.displayKey == display }) ?? NSScreen.screens.first
         else { return }
+        place(on: screen)
+    }
+
+    private func place(on screen: NSScreen, floatingAt point: CGPoint? = nil) {
         let layout = PanelLayout(visible: screen.visibleFrame, screen: screen.frame.size,
                                  millimeters: CGDisplayScreenSize(screen.displayID),
-                                 scale: screen.backingScaleFactor, fraction: position)
-        stripWindow.setFrame(layout.handle, display: true)
-        glow.frame = layout.bar
-        cardWindow.setFrame(layout.card, display: true)
+                                 scale: screen.backingScaleFactor, fraction: position,
+                                 edge: edge, floatingAt: point)
+        if stripWindow.frame != layout.handle { stripWindow.setFrame(layout.handle, display: true) }
+        if glow.frame != layout.bar {
+            glow.frame = layout.bar
+            glow.needsLayout = true
+            glow.layoutSubtreeIfNeeded()
+        }
+        if cardWindow.frame != layout.card { cardWindow.setFrame(layout.card, display: true) }
     }
 
     private func render() {
@@ -317,29 +392,43 @@ final class PanelController: NSObject {
         render()
     }
 
-    fileprivate func beginDrag() {
-        press = NSEvent.mouseLocation
-        initialCenter = stripWindow.frame.midY
+    fileprivate func beginDrag(at point: CGPoint, from surface: NSView) {
+        press = point
+        fromStrip = surface === handle
+        originEdge = edge
+        grabOffset = CGPoint(x: stripWindow.frame.midX - point.x, y: stripWindow.frame.midY - point.y)
     }
 
-    fileprivate func drag() {
-        let point = NSEvent.mouseLocation
+    fileprivate func drag(to point: CGPoint, dropping: Bool = false) {
         guard let press, dragging || hypot(point.x - press.x, point.y - press.y) > 3,
-              let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? stripWindow.screen
+        else { return }
+        if !dragging && fromStrip { cardWindow.orderOut(nil) }
         dragging = true
         let area = screen.visibleFrame
-        let y = initialCenter + point.y - press.y
-        position = min(1, max(0, (y - area.minY) / max(1, area.height)))
+        let next = edge.nearest(to: point, in: area)
+        let snap = dropping || next.distance(to: point, in: area) <= 32
+        // Dragging a detail card only slides it along the current edge.
+        if fromStrip && snap { edge = next }
+        var center = point
+        if edge.horizontal == originEdge.horizontal {
+            if fromStrip || edge.horizontal { center.x += grabOffset.x }
+            if fromStrip || !edge.horizontal { center.y += grabOffset.y }
+        }
+        position = edge.fraction(at: center, in: area)
         display = screen.displayKey
-        reposition()
+        place(on: screen, floatingAt: fromStrip && !snap ? center : nil)
     }
 
-    fileprivate func endDrag() {
+    fileprivate func endDrag(at point: CGPoint) {
         guard press != nil else { return }
+        if dragging { drag(to: point, dropping: true) }
         press = nil
         if dragging {
             dragging = false
             save()
+            if !stripWindow.frame.contains(point) && fromStrip { mode.leave() }
+            render()
             scheduleLeave()
         } else {
             toggle()
@@ -348,6 +437,7 @@ final class PanelController: NSObject {
 
     private func save() {
         UserDefaults.standard.set(position, forKey: "panel.position")
+        UserDefaults.standard.set(edge.rawValue, forKey: "panel.edge")
         UserDefaults.standard.set(display, forKey: "panel.display")
     }
 

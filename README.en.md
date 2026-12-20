@@ -1,6 +1,6 @@
 # MacTempky
 
-A slim temperature indicator for the right edge of a Mac display. The bar tracks the highest valid reading in the current sample. Hover to see CPU average, CPU peak, GPU average and battery temperature.
+A slim temperature indicator for any edge of a Mac display. The bar tracks the highest valid reading in the current sample. Hover to see CPU average, CPU peak, GPU average and battery temperature.
 
 [简体中文](README.md) · [Compatibility and testing](COMPATIBILITY.md) · [MIT license](LICENSE)
 
@@ -13,14 +13,14 @@ A slim temperature indicator for the right edge of a Mac display. The bar tracks
 ## Run
 
 1. On Apple silicon, install Apple's command line developer tools if needed. From the project folder, run `./build.sh` and then `open -g .build/release/MacTempky.app`. Quit older copies first. The app is ad hoc signed for local use.
-2. Find the thin bar on the right edge of the screen. There is no main window or Dock icon. Hover to preview, click to pin, click again to collapse. Drag vertically to reposition. Right-click to switch screens or quit.
+2. Find the thin bar on the right edge of the screen. There is no main window or Dock icon. Hover to preview, click to pin, click again to collapse. Drag the bar to any edge and release to snap. The bar turns horizontal at the top and bottom and remembers its position. Dragging the detail panel moves it along the current edge. Both windows stay inside the system work area. An auto-hidden Dock can briefly cover the bar when revealed. Right-click to switch screens or quit.
 3. The interface is in Simplified Chinese. Choose 退出 to quit. Right-click and choose 导出兼容性报告… to save an optional JSON report. Review the file before sharing it.
 
 ## What the display means
 
 The app polls AppleSMC about once per second, without elevated privileges. Sensor keys use an undocumented format. The tested profile includes up to 68 CPU, 12 GPU, 3 battery and 58 other channels. Averages are per channel. Multiple channels may reflect the same sensor. The battery value is the highest eligible battery reading. The headline includes every eligible component, so it can exceed all four displayed values.
 
-A gray cross indicates no valid reading. 不可用 means unavailable. 实验最高 indicates experimental assignment. Waiting for changing sensors can take more than three samples. The height saturates at 130°C. A clipped lightning effect activates above 80°C. Neither threshold represents a system thermal alert.
+A gray cross indicates no valid reading. 不可用 means unavailable. 实验最高 indicates experimental assignment. Waiting for changing sensors can take more than three samples. The bar fills upwards or from left to right and saturates at 130°C. A clipped lightning effect activates above 80°C. Neither threshold represents a system thermal alert.
 
 MacTempky has no third-party dependencies or network calls. Only screen and position preferences persist automatically. It does not write sensor data to hardware or log temperature history. Manual reports omit raw temperatures, usernames, serial numbers and paths.
 
