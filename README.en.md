@@ -1,0 +1,27 @@
+# ThermoBar
+
+A slim temperature indicator for the right edge of a Mac display. The bar tracks the highest valid reading in the current sample. Hover to see CPU average, CPU peak, GPU average and battery temperature.
+
+[简体中文](README.md) · [Compatibility and testing](COMPATIBILITY.md) · [MIT license](LICENSE)
+
+## Compatibility
+
+- **Tested** on a 13-inch MacBook Air (M3, 2024, Mac15,12) running macOS 27.0.1.
+- **Experimental** detection on other Apple M1–M5 Macs. Sensor availability and assignment vary. Intel and unidentified Macs are unsupported.
+- The minimum deployment target is macOS 14. Compilation for targets 14, 15, 26 and 27 was checked using SDK 27.0. Runtime coverage is limited to the tested machine above.
+
+## Run
+
+1. On Apple silicon, install Apple's command line developer tools if needed. From the project folder, run `./build.sh` and then `open -g .build/release/ThermoBar.app`. Quit older copies first. The app is ad hoc signed for local use.
+2. Find the thin bar on the right edge of the screen. There is no main window or Dock icon. Hover to preview, click to pin, click again to collapse. Drag vertically to reposition. Right-click to switch screens or quit.
+3. The interface is in Simplified Chinese. Choose 退出 to quit. Right-click and choose 导出兼容性报告… to save an optional JSON report. Review the file before sharing it.
+
+## What the display means
+
+The app polls AppleSMC about once per second, without elevated privileges. Sensor keys use an undocumented format. The tested profile includes up to 68 CPU, 12 GPU, 3 battery and 58 other channels. Averages are per channel. Multiple channels may reflect the same sensor. The battery value is the highest eligible battery reading. The headline includes every eligible component, so it can exceed all four displayed values.
+
+A gray cross indicates no valid reading. 不可用 means unavailable. 实验最高 indicates experimental assignment. Waiting for changing sensors can take more than three samples. The height saturates at 130°C. A clipped lightning effect activates above 80°C. Neither threshold represents a system thermal alert.
+
+ThermoBar has no third-party dependencies or network calls. Only screen and position preferences persist automatically. It does not write sensor data to hardware or log temperature history. Manual reports omit raw temperatures, usernames, serial numbers and paths.
+
+Run `./test.sh` for offline tests. See [Compatibility](COMPATIBILITY.md) for device and deployment-target checks.

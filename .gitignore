@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.build/
+.swiftpm/
+.DS_Store
+*.xcuserstate
+*.log
+*.app/
+*.dSYM/

@@ -1,0 +1,105 @@
+import AppKit
+
+// Opt-in end-to-end acceptance on the target Mac. Uses in-process events only.
+@MainActor
+final class LiveTest: NSObject, NSApplicationDelegate {
+    private let delegate = AppDelegate()
+    private var stage = 0
+    private var strip: NSWindow!
+    private var card: NSWindow!
+    private var exitRequested = false
+    private var deadline = 0.0
+    private let center = NSWorkspace.shared.notificationCenter
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        delegate.applicationDidFinishLaunching(n)
+        let panels = NSApp.windows.filter { $0 is NSPanel && $0.styleMask.contains(.nonactivatingPanel) }
+        strip = panels.first { $0.frame.width < 48 }
+        card = panels.first { $0.frame.size == PanelLayout.cardSize }
+        precondition(strip.isVisible && !strip.canBecomeKey && !card.canBecomeKey)
+        advance(after: 0.55)
+    }
+
+    private func advance(after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.step() }
+    }
+
+    private func clickStrip() {
+        let point = NSPoint(x: strip.frame.width / 2, y: strip.frame.height / 2)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: strip.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            strip.sendEvent(event)
+        }
+    }
+
+    private func step() {
+        defer { stage += 1 }
+        let view = card.contentView!
+        func readings() -> [String] {
+            view.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+                .filter { $0.hasSuffix("°C") || $0 == "不可用" }
+        }
+        switch stage {
+        case 0:
+            let event = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: strip.windowNumber, context: nil, eventNumber: 1,
+                trackingNumber: 1, userData: nil)!
+            strip.contentView!.mouseEntered(with: event)
+            precondition(card.isVisible)
+            clickStrip()
+            precondition(card.isVisible)
+            deadline = ProcessInfo.processInfo.systemUptime + 5
+            advance(after: 0.2)
+        case 1, 2, 3, 5:
+            let fields = readings()
+            precondition(fields.count == 5 && !card.isKeyWindow)
+            let verified = Hardware.current.support == .verified
+            let waiting = verified ? fields.contains("不可用") : fields.first == "不可用"
+            if (stage == 1 || stage == 5) && waiting &&
+               ProcessInfo.processInfo.systemUptime < deadline {
+                // Initial connection and wake both require a fresh inventory of channel metadata.
+                stage -= 1
+                advance(after: 0.15)
+                return
+            }
+            guard !waiting else {
+                print("阶段 \(stage) 未取得有效读数，请先检查机型并尝试 ./test.sh --probe")
+                exit(3)
+            }
+            print("PASS 实时读数", fields.joined(separator: " / "))
+            if stage == 3 {
+                center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+                center.post(name: NSWorkspace.willSleepNotification, object: nil)
+                center.post(name: NSWorkspace.didWakeNotification, object: nil)
+                advance(after: 1.2)
+            } else if stage == 5 {
+                clickStrip()
+                precondition(!card.isVisible)
+                clickStrip()
+                precondition(card.isVisible)
+                let quit = view.subviews.compactMap { $0 as? NSButton }.first { $0.title == "退出" }!
+                exitRequested = true
+                advance(after: 2)
+                quit.performClick(nil)
+            } else {
+                advance(after: 1)
+            }
+        case 4:
+            precondition(readings() == Array(repeating: "不可用", count: 5))
+            deadline = ProcessInfo.processInfo.systemUptime + 5
+            center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+            advance(after: 0.65)
+        default:
+            preconditionFailure("退出失败")
+        }
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        delegate.applicationWillTerminate(n)
+        precondition(exitRequested && !strip.isVisible && !card.isVisible)
+        print("PASS 真机采样、悬停、固定、模拟休眠恢复、收起和退出")
+    }
+}

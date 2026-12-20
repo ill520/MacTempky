@@ -1,0 +1,94 @@
+import AppKit
+
+@MainActor
+func runGlowTests() {
+    var m = GlowMotion()
+    precondition(!m.needsFrames(at: 0) && m.value(at: 0) == nil)
+    m.update(45, at: 0)
+    precondition(!m.update(45.05, at: 1) && !m.needsFrames(at: 1))
+    m.update(115, at: 2)
+    precondition(m.electric && m.value(at: 2) == 45)
+    precondition(m.intensity(at: 2.2) > 0 && m.value(at: 2.2)! < 80)
+    precondition(m.value(at: 2.3)! < 115 && m.value(at: 2.6) == 115)
+    m.update(60, at: 3)
+    precondition(!m.electric && m.intensity(at: 3) == 0 && m.value(at: 3) == 115)
+    precondition(m.value(at: 3.8)! > 60 && !m.needsFrames(at: 4.2))
+    let turning = m.value(at: 3.4)!
+    m.update(135, at: 3.4)
+    precondition(m.value(at: 3.4) == turning)
+    var last = turning
+    for frame in 1...60 {
+        let value = m.value(at: 3.4 + Double(frame) / 60)!
+        precondition(value >= last && value <= 130)
+        last = value
+    }
+    precondition(last == 130 && m.intensity(at: 5) == 1 && m.needsFrames(at: 5))
+    m.update(80, at: 6)
+    precondition(!m.electric)
+    m.update(80.01, at: 7)
+    precondition(m.electric)
+    m.update(79.99, at: 8)
+    precondition(!m.electric)
+    m.update(-2, at: 9)
+    precondition(m.value(at: 9) == 0 && !m.needsFrames(at: 9))
+    for missing: Double? in [nil, .nan, .infinity, -.infinity] {
+        m.update(110, at: 10)
+        m.update(missing, at: 11)
+        precondition(m.value(at: 11) == nil && !m.needsFrames(at: 11))
+    }
+
+    precondition(Palette.color(130) == Palette.color(145))
+    precondition(Palette.color(90).redComponent > 0.95 && Palette.color(90).greenComponent < 0.2)
+    precondition(Palette.color(130).blueComponent == 1 && Palette.color(130).greenComponent == 0)
+    for t in 1...130 {
+        let a = Palette.color(Double(t) - 0.001)
+        let b = Palette.color(Double(t) + 0.001)
+        precondition(abs(a.redComponent - b.redComponent) < 0.001)
+        precondition(abs(a.greenComponent - b.greenComponent) < 0.001)
+        precondition(abs(a.blueComponent - b.blueComponent) < 0.001)
+    }
+
+    // 离屏逐像素检查外框和填充裁剪。前后两帧只有电弧、粒子能变化。
+    let width = 26, height = 236
+    let rect = CGRect(x: 4, y: 4, width: 18, height: 228)
+    @MainActor func pixels(_ temperature: Double?, _ frame: Int = 0) -> [UInt8] {
+        let view = GlowView(frame: rect)
+        view.update(temperature)
+        let shell = view.layer!.sublayers![0]
+        let fill = shell.sublayers![0].sublayers![0]
+        let bolt = fill.sublayers![0]
+        if (temperature ?? 0) > 80 {
+            let arc = bolt.animation(forKey: "contents") as! CAKeyframeAnimation
+            precondition(arc.values?.count == 90 && arc.duration == 1.5)
+            bolt.contents = arc.values![frame]
+        } else {
+            precondition(bolt.animation(forKey: "contents") == nil)
+        }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                    bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.translateBy(x: rect.minX, y: rect.minY)
+            shell.render(in: context)
+        }
+        view.setPaused(true)
+        precondition(bolt.animation(forKey: "contents") == nil)
+        return bytes
+    }
+    precondition(pixels(nil) != pixels(-2))
+    precondition(pixels(80) == pixels(80, 15))
+    precondition(pixels(130) == pixels(150))
+    let a = pixels(100), b = pixels(100, 15)
+    precondition(a != b)
+    for y in 0..<height {
+        for x in 0..<width {
+            let offset = ((height - 1 - y) * width + x) * 4
+            if !rect.contains(CGPoint(x: x, y: y)) { precondition(a[offset + 3] == 0) }
+            if y >= 180 || x <= 4 || x >= 21 || y <= 4 {
+                precondition(a[offset...offset + 3] == b[offset...offset + 3])
+            }
+        }
+    }
+}
