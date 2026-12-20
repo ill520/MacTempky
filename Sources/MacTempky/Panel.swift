@@ -23,6 +23,15 @@ enum PanelEdge: String, CaseIterable {
 
     var horizontal: Bool { self == .top || self == .bottom }
 
+    var collapseSymbol: String {
+        switch self {
+        case .left: return "chevron.left"
+        case .right: return "chevron.right"
+        case .top: return "chevron.up"
+        case .bottom: return "chevron.down"
+        }
+    }
+
     func distance(to point: CGPoint, in area: CGRect) -> CGFloat {
         switch self {
         case .left: return max(0, point.x - area.minX)
@@ -60,8 +69,9 @@ struct PanelLayout {
         let pointsPerMM = (1...16).contains(density) ? density : 4
         func snapped(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
         // Leave the outermost pixels to system gestures, including the hidden Dock.
-        let area = visible.insetBy(dx: 3, dy: 3)
-        let across = max(3, snapped(1.5 * pointsPerMM)) + 8
+        let area = visible.insetBy(dx: min(3, visible.width / 4), dy: min(3, visible.height / 4))
+        let depth = edge.horizontal ? area.height : area.width
+        let across = min(depth / 2, max(3, snapped(1.5 * pointsPerMM)) + 8)
         let length = min(edge.horizontal ? area.width : area.height, snapped(20 * pointsPerMM))
         let w = edge.horizontal ? length : across
         let h = edge.horizontal ? across : length
@@ -85,15 +95,24 @@ struct PanelLayout {
             y = point.y - h / 2
         }
         handle = clamped(CGRect(x: x, y: y, width: w, height: h))
+        let padding = min(4, across * 0.4)
         bar = CGRect(x: 0, y: 0, width: w, height: h)
-            .insetBy(dx: edge.horizontal ? 0 : 4, dy: edge.horizontal ? 4 : 0)
-        let size = Self.cardSize
+            .insetBy(dx: edge.horizontal ? 0 : padding, dy: edge.horizontal ? padding : 0)
+        // Reserve the strip and gap before fitting the card along both axes.
+        let gap = min(8, depth / 4)
+        let remaining = depth - across - gap
+        let maxWidth = edge.horizontal ? area.width : remaining
+        let maxHeight = edge.horizontal ? remaining : area.height
+        let base = Self.cardSize
+        let fit = min(1, maxWidth / base.width, maxHeight / base.height)
+        let size = CGSize(width: floor(base.width * fit * scale) / scale,
+                          height: floor(base.height * fit * scale) / scale)
         var origin = CGPoint(x: handle.midX - size.width / 2, y: handle.midY - size.height / 2)
         switch edge {
-        case .left: origin.x = handle.maxX + 8
-        case .right: origin.x = handle.minX - 8 - size.width
-        case .top: origin.y = handle.minY - 8 - size.height
-        case .bottom: origin.y = handle.maxY + 8
+        case .left: origin.x = handle.maxX + gap
+        case .right: origin.x = handle.minX - gap - size.width
+        case .top: origin.y = handle.minY - gap - size.height
+        case .bottom: origin.y = handle.maxY + gap
         }
         card = clamped(CGRect(origin: origin, size: size))
     }
@@ -171,6 +190,8 @@ private class PanelSurface: NSView {
 
 private final class DetailCard: PanelSurface {
     private let pin = NSButton()
+    private let fold = NSButton()
+    private var foldEdge: PanelEdge?
     private let source = NSTextField(labelWithString: "")
     private let peak = NSTextField(labelWithString: "")
     private var values = [NSTextField]()
@@ -178,6 +199,7 @@ private final class DetailCard: PanelSurface {
 
     init() {
         super.init(frame: CGRect(origin: .zero, size: PanelLayout.cardSize))
+        autoresizesSubviews = false
         appearance = NSAppearance(named: .darkAqua)
         let background = CAGradientLayer()
         background.colors = [NSColor(srgbRed: 0.16, green: 0.20, blue: 0.28, alpha: 0.99).cgColor,
@@ -200,8 +222,10 @@ private final class DetailCard: PanelSurface {
         }
         label(NSTextField(labelWithString: "实时温度"), CGRect(x: 17, y: 13, width: 108, height: 24), size: 16)
         let exit = NSButton(title: "退出", target: NSApp, action: #selector(NSApplication.terminate(_:)))
-        let fold = NSButton(image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "收起")!,
-                            target: self, action: #selector(collapse))
+        fold.target = self
+        fold.action = #selector(collapse)
+        fold.imagePosition = .imageOnly
+        pointTo(.right)
         pin.target = self
         pin.action = #selector(togglePin)
         exit.toolTip = "退出 MacTempky"
@@ -239,6 +263,18 @@ private final class DetailCard: PanelSurface {
     }
 
     required init?(coder: NSCoder) { nil }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        // Use one coordinate system for drawing and hit-testing, including on a small display.
+        if bounds.size != PanelLayout.cardSize { setBoundsSize(PanelLayout.cardSize) }
+    }
+
+    func pointTo(_ edge: PanelEdge) {
+        guard foldEdge != edge else { return }
+        foldEdge = edge
+        fold.image = NSImage(systemSymbolName: edge.collapseSymbol, accessibilityDescription: "收起")
+    }
+
     @objc private func collapse() { controller?.collapse() }
     @objc private func togglePin() { controller?.toggle() }
 
@@ -252,7 +288,8 @@ private final class DetailCard: PanelSurface {
     func update(_ reading: Reading?) {
         let origin = reading?.peak == nil ? nil : reading?.source
         let report = reading?.diagnostic
-        let prefix = report?.support == .experimental ? "实验最高" : "全机最高"
+        let prefix = report?.state == .partial ? "部分测点" :
+            (report?.support == .experimental ? "实验最高" : "全机最高")
         source.stringValue = origin.map { prefix + " · " + $0 } ?? report?.status ?? "等待读数"
         source.toolTip = source.stringValue
         let data = [reading?.peak, reading?.cpuAverage, reading?.cpuMax, reading?.gpuAverage, reading?.battery]
@@ -347,6 +384,7 @@ final class PanelController: NSObject {
             glow.layoutSubtreeIfNeeded()
         }
         if cardWindow.frame != layout.card { cardWindow.setFrame(layout.card, display: true) }
+        detail.pointTo(edge)
     }
 
     private func render() {

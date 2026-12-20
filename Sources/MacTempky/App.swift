@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: PanelController?
-    private lazy var sampling = Sampling(sensor: Sensor()) { [weak self] in self?.panel?.update($0) }
+    private lazy var sampling = Sampling { [weak self] in self?.panel?.update($0) }
     private var sleeping = false
     private var displaysAsleep = false
     private var suspended = false
@@ -53,6 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum MacTempky {
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == SensorService.argument {
+            SensorService.run()
+            return
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let delegate = AppDelegate()

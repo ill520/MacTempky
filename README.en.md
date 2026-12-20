@@ -20,7 +20,9 @@ A slim temperature indicator for any edge of a Mac display. The bar tracks the h
 
 The app polls AppleSMC about once per second, without elevated privileges. Sensor keys use an undocumented format. The tested profile includes up to 68 CPU, 12 GPU, 3 battery and 58 other channels. Averages are per channel. Multiple channels may reflect the same sensor. The battery value is the highest eligible battery reading. The headline includes every eligible component, so it can exceed all four displayed values.
 
-A gray cross indicates no valid reading. 不可用 means unavailable. 实验最高 indicates experimental assignment. Waiting for changing sensors can take more than three samples. The bar fills upwards or from left to right and saturates at 130°C. A clipped lightning effect activates above 80°C. Neither threshold represents a system thermal alert.
+A gray cross means neither CPU nor GPU currently has a valid reading. A corroborated battery value can still appear in the panel. 不可用 means unavailable. 部分测点 means partial coverage. 实验最高 indicates experimental assignment. The bar fills upwards or from left to right and saturates at 130°C. A clipped lightning effect activates above 80°C. Neither threshold represents a system thermal alert.
+
+A separate local worker handles sensor access, so Activity Monitor may show two processes. If a request stalls for about two seconds, the UI clears stale values and attempts to restart the worker. Repeated failures increase the retry delay. After twelve consecutive samples without CPU or GPU readings, the worker waits ten seconds before rediscovering channels.
 
 MacTempky has no third-party dependencies or network calls. Only screen and position preferences persist automatically. It does not write sensor data to hardware or log temperature history. Manual reports omit raw temperatures, usernames, serial numbers and paths.
 

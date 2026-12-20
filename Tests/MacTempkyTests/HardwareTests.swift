@@ -30,8 +30,12 @@ func runHardwareTests() {
     precondition(q.select(keys, values: data, reference: nil).cpu == ["Te01"])
     data["Te01"] = 0
     precondition(q.select(keys, values: data, reference: nil).cpu.isEmpty)
-    let unsupported = Sensor(hardware: Hardware(model: "Mac15,12", chip: "Intel"))
-    precondition(unsupported.read().peak == nil)
+    for device in [Hardware(model: "Mac15,12", chip: "Intel"), Hardware(model: "", chip: "Apple M3")] {
+        let unsupported = Sensor(hardware: device)
+        let reading = unsupported.read()
+        precondition(reading.peak == nil && reading.diagnostic?.state == .unsupported)
+        precondition(!reading.passedValidation && unsupported.inventory.isEmpty && unsupported.active.keys.isEmpty)
+    }
     let pack = Channels(battery: Sensor.battery)
     let cells = ["TB0T": 37.2, "TB1T": 36.8, "TB2T": 60]
     for round in 1...3 {
@@ -39,4 +43,95 @@ func runHardwareTests() {
         precondition(checked.battery.count == (round == 3 ? 2 : 0))
     }
     precondition(q.select(pack, values: cells, reference: 18).battery.isEmpty)
+    checkBatteryQualification()
+    checkVerifiedChannels()
+    checkExperimentalChannels()
+}
+
+private func checkBatteryQualification() {
+    let pack = Channels(battery: Sensor.battery)
+    for verified in [true, false] {
+        var q = Qualification()
+        func check(_ values: [String: Double], _ reference: Double? = nil) -> [String] {
+            q.select(pack, values: values, reference: reference, verified: verified).battery
+        }
+        let readings = ["TB0T": 82.0, "TB1T": 85, "TB2T": 86]
+        precondition(check(readings, 83) == ["TB0T", "TB1T"])
+        precondition(check(readings, 79) == ["TB0T"])
+        precondition(check(readings, 78.99).isEmpty)
+        precondition(check(["TB0T": 1, "TB1T": 0.99], 1) == ["TB0T"])
+        precondition(check(readings, .nan).isEmpty)
+        precondition(check(readings, 189).isEmpty)
+        precondition(check(["TB0T": 82, "TB2T": 84]).isEmpty)
+        for round in 1...3 {
+            precondition(check(readings) == (round == 3 ? ["TB0T", "TB1T"] : []))
+        }
+        precondition(check(["TB0T": 82]).isEmpty)
+        precondition(check(readings).isEmpty)
+    }
+}
+
+private func checkVerifiedChannels() {
+    let device = Hardware(model: "Mac15,12", chip: "Apple M3")
+    let groups = Channels(cpu: ["Tp00", "Tp01"], gpu: ["Tg0C"], battery: ["TB0T"], other: ["TH0T"])
+    var validation = ChannelValidation()
+    func read(_ values: [String: Double]) -> Reading {
+        validation.evaluate(device, candidates: groups, inventory: groups.keys,
+                            values: values, reference: 35, batteryExpected: true)
+    }
+    let good = ["Tp00": 115.0, "Tp01": 45, "Tg0C": 44, "TB0T": 35]
+    let ready = read(good)
+    precondition(ready.passedValidation && ready.cpuMax == 115 && ready.cpuAverage == 80)
+    let partial = read(["Tp00": -12, "Tp01": 48, "Tg0C": .nan, "TB0T": 189, "TH0T": 140])
+    precondition(!partial.passedValidation && partial.diagnostic?.state == .partial)
+    precondition(partial.peak == 140 && partial.cpuAverage == 48 && partial.gpuAverage == nil && partial.battery == nil)
+    precondition(validation.active.keys == ["Tp01", "TH0T"])
+    let noBattery = read(["Tp00": 65, "Tg0C": 55, "TB0T": 44])
+    precondition(noBattery.hasProcessorReadings && !noBattery.passedValidation && noBattery.diagnostic?.state == .partial)
+    for round in 1...3 {
+        let empty = read([:])
+        precondition(empty.diagnostic?.state == (round == 3 ? .unavailable : .checking))
+        precondition(empty.peak == nil && empty.battery == nil && validation.active.keys.isEmpty)
+    }
+    precondition(read(good).passedValidation)
+    for round in 1...12 {
+        let cells = read(["TB0T": 36, "TH0T": 154])
+        precondition(cells.battery == 36 && cells.peak == nil && cells.source == nil)
+        precondition(cells.diagnostic?.state == (round == 12 ? .validationTimeout : .partial))
+        precondition(cells.diagnostic?.accepted["battery"] == ["TB0T"] && !cells.passedValidation)
+        if round == 12 {
+            let retry = Sensor.Retry(diagnostic: cells.diagnostic!, started: 20)
+            let waiting = retry.pending(at: 29.999)
+            precondition(waiting?.diagnostic == cells.diagnostic && waiting?.battery == nil)
+            precondition(retry.pending(at: 30) == nil)
+        }
+    }
+    precondition(read(good).passedValidation)
+}
+
+private func checkExperimentalChannels() {
+    let desktop = Hardware(model: "Macmini9,1", chip: "Apple M1")
+    let groups = Channels.candidates(["Tp00", "Te01", "Tg04", "Tg05"])
+    var validation = ChannelValidation()
+    func read(_ values: [String: Double]) -> Reading {
+        validation.evaluate(desktop, candidates: groups, inventory: groups.keys,
+                            values: values, reference: nil, batteryExpected: false)
+    }
+    let fixed = ["Tp00": 50.0, "Te01": 45, "Tg04": 40, "Tg05": 41]
+    for round in 1...12 {
+        let reading = read(fixed)
+        precondition(reading.diagnostic?.state == (round == 12 ? .validationTimeout : .checking))
+        precondition(reading.peak == nil && !reading.passedValidation)
+    }
+    // 重新连接清空旧证据，新一轮需要完整三批有效值。
+    validation = ChannelValidation()
+    precondition(read(fixed).peak == nil)
+    precondition(read(fixed.mapValues { $0 + 1 }).peak == nil)
+    let ready = read(fixed.mapValues { $0 + 2 })
+    precondition(ready.passedValidation && ready.battery == nil && ready.diagnostic?.support == .experimental)
+    let hot = read(["Tp00": 153, "Te01": 50, "Tg04": .infinity, "Tg05": 0])
+    precondition(hot.peak == 153 && hot.diagnostic?.state == .partial && !hot.passedValidation)
+    precondition(!read(fixed).passedValidation)
+    precondition(!read(fixed.mapValues { $0 + 1 }).passedValidation)
+    precondition(read(fixed.mapValues { $0 + 2 }).passedValidation)
 }

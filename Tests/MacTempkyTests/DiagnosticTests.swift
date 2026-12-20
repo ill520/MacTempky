@@ -8,6 +8,25 @@ func runDiagnosticTests() throws {
     let keys = ["Tp1A", "Tg02", "TB0T"]
     let report = Diagnostic(device, state: .ready, inventory: keys, active: Channels.candidates(keys))
     precondition(report.status.contains("实验"))
+    for state in [Diagnostic.State.timeout, .validationTimeout, .partial] {
+        let diagnostic = Diagnostic(device, state: state, inventory: keys, active: Channels.candidates(keys))
+        let data = try diagnostic.data()
+        let restored = try JSONDecoder().decode(Diagnostic.self, from: data)
+        precondition(restored == diagnostic && !restored.status.isEmpty)
+        precondition(!String(decoding: data, as: UTF8.self).contains("cpuAverage"))
+    }
+    // A large inventory spans multiple pipe reads. The sender stays open after replying.
+    let manyKeys = (0..<640).map { String(format: "T%03X", $0) }
+    var reply = Reading.missing
+    reply.diagnostic = Diagnostic(device, state: .checking, inventory: manyKeys)
+    let pipe = Pipe()
+    var bytes = try JSONEncoder().encode(reply)
+    bytes.append(10)
+    precondition(bytes.count > 4096)
+    try pipe.fileHandleForWriting.write(contentsOf: bytes)
+    precondition(SensorService.receive(from: pipe.fileHandleForReading) == reply)
+    try pipe.fileHandleForWriting.close()
+    precondition(SensorService.receive(from: pipe.fileHandleForReading) == nil)
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: folder) }

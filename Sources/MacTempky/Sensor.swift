@@ -2,7 +2,7 @@ import Darwin
 import IOKit
 import Foundation
 
-/// 仅由采样串行队列调用。连接期间只缓存通道信息，不缓存温度。
+/// 仅由独立采样进程串行调用。连接期间只缓存通道信息，不缓存温度。
 final class Sensor {
     private var connection: io_connect_t = 0
     private var readable: [String] = []
@@ -10,10 +10,9 @@ final class Sensor {
     private(set) var inventory: [String] = []
     private(set) var active = Channels()
     private var candidates = Channels()
-    private var evidence = Qualification()
-    private var retryAfter = 0.0
-    private var emptyBatches = 0
-    private var lastFailure = Reading.missing
+    private var validation = ChannelValidation()
+    private var batteryExpected = false
+    private var retry: Retry?
     private var input = [UInt32](repeating: 0, count: 20)
     private var output = [UInt32](repeating: 0, count: 20)
 
@@ -21,16 +20,33 @@ final class Sensor {
 
     deinit { close() }
 
-    func close() {
+    private func disconnect() {
         if connection != 0 { IOServiceClose(connection) }
         connection = 0
+    }
+
+    func close() {
+        disconnect()
         readable.removeAll()
         inventory.removeAll()
         active = Channels()
         candidates = Channels()
-        evidence = Qualification()
-        emptyBatches = 0
-        retryAfter = 0
+        validation = ChannelValidation()
+        batteryExpected = false
+        retry = nil
+    }
+
+    // 校验超时当轮仍可展示独立通过的电池值。退避期间只返回诊断，不重放旧温度。
+    struct Retry {
+        let diagnostic: Diagnostic
+        let started: TimeInterval
+
+        func pending(at now: TimeInterval) -> Reading? {
+            guard now < started + 10 else { return nil }
+            var result = Reading.missing
+            result.diagnostic = diagnostic
+            return result
+        }
     }
 
     func read() -> Reading {
@@ -39,7 +55,8 @@ final class Sensor {
             reading.diagnostic = Diagnostic(hardware, state: .unsupported)
             return reading
         }
-        guard ProcessInfo.processInfo.systemUptime >= retryAfter else { return lastFailure }
+        if let pending = retry?.pending(at: ProcessInfo.processInfo.systemUptime) { return pending }
+        retry = nil
         if connection == 0, !open() { return failed(connection == 0 ? .unavailable : .noChannels) }
 
         let start = ContinuousClock.now
@@ -54,26 +71,37 @@ final class Sensor {
                 return failed()
             }
         }
-        emptyBatches = values.values.contains(where: Self.valid) ? 0 : emptyBatches + 1
-        if emptyBatches >= 3 { return failed() }
-        if hardware.support == .verified {
-            active = candidates
-        } else {
-            let reference = candidates.battery.isEmpty ? nil : Self.batteryReference()
-            active = evidence.select(candidates, values: values, reference: reference)
+        let reference = candidates.battery.isEmpty ? nil : Self.batteryReference()
+        guard start.duration(to: .now) < .seconds(1) else { return failed() }
+        let result = validation.evaluate(hardware, candidates: candidates, inventory: inventory,
+                                         values: values, reference: reference, batteryExpected: batteryExpected)
+        active = validation.active
+        if let diagnostic = result.diagnostic,
+           diagnostic.state == .validationTimeout || diagnostic.state == .unavailable {
+            scheduleRetry(diagnostic)
         }
-        var result = Self.summarize(values, groups: active)
-        result.diagnostic = Diagnostic(hardware, state: result.peak == nil ? .checking : .ready,
-                                       inventory: inventory, active: active)
         return result
     }
 
     private func failed(_ state: Diagnostic.State = .unavailable) -> Reading {
-        lastFailure = .missing
-        lastFailure.diagnostic = Diagnostic(hardware, state: state, inventory: inventory)
+        let diagnostic = Diagnostic(hardware, state: state, inventory: inventory)
+        scheduleRetry(diagnostic)
+        var result = Reading.missing
+        result.diagnostic = diagnostic
+        return result
+    }
+
+    private func scheduleRetry(_ diagnostic: Diagnostic) {
         close()
-        retryAfter = ProcessInfo.processInfo.systemUptime + 10
-        return lastFailure
+        retry = Retry(diagnostic: diagnostic, started: ProcessInfo.processInfo.systemUptime)
+    }
+
+    static func expectsBattery(_ hardware: Hardware) -> Bool {
+        if hardware.support == .verified || hardware.model.contains("Book") { return true }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return false }
+        IOObjectRelease(service)
+        return true
     }
 
     private static func batteryReference() -> Double? {
@@ -113,20 +141,19 @@ final class Sensor {
         "Ts0S", "Ts0T", "Ts0U", "Ts0W", "Ts0X", "Ts1P"
     ]
 
-    static func valid(_ value: Double) -> Bool {
-        value.isFinite && value != 0 && (-50...200).contains(value)
-    }
+    static let componentRange: ClosedRange<Double> = 5...160
+    static let batteryRange: ClosedRange<Double> = 1...85
 
     static func summarize(_ values: [String: Double], groups: Channels = .verified) -> Reading {
         var peak: Double?
         var source: String?
-        func group(_ keys: [String], _ label: String?) -> (average: Double?, max: Double?) {
+        func group(_ keys: [String], _ label: String?, battery: Bool = false) -> (average: Double?, max: Double?) {
             var sum = 0.0
             var count = 0
             var highest = -Double.infinity
             for key in keys {
                 // 本机可见零值占位。异常值丢弃，130°C 仅是绘制量程。
-                guard let value = values[key], valid(value) else { continue }
+                guard let value = values[key], (battery ? batteryRange : componentRange).contains(value) else { continue }
                 sum += value
                 count += 1
                 highest = max(highest, value)
@@ -139,8 +166,10 @@ final class Sensor {
         }
         let processor = group(groups.cpu, "CPU")
         let graphics = group(groups.gpu, "GPU")
-        let cells = group(groups.battery, "电池")
+        let cells = group(groups.battery, "电池", battery: true)
         _ = group(groups.other, nil)
+        // CPU、GPU 都缺测时，仅在详情中展示电池，避免把它当作全机峰值。
+        if processor.max == nil && graphics.max == nil { peak = nil; source = nil }
         return Reading(peak: peak, source: source, cpuAverage: processor.average,
                        cpuMax: processor.max, gpuAverage: graphics.average, battery: cells.max)
     }
@@ -169,6 +198,7 @@ final class Sensor {
             candidates = Channels.candidates(inventory)
         }
         readable = candidates.keys
+        batteryExpected = Self.expectsBattery(hardware)
         return !readable.isEmpty
     }
 
@@ -210,7 +240,8 @@ final class Sensor {
         var size = 80
         let status = IOConnectCallStructMethod(connection, 2, input, 80, &output, &size)
         guard status == KERN_SUCCESS, size == 80 else {
-            close()
+            // 先保留已发现的键，供调用者生成故障诊断，再由其清空采样状态。
+            disconnect()
             return nil
         }
         guard output[10] & 0xffff == 0 else { return nil }  // 字节 40、41

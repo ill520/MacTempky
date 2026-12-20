@@ -16,10 +16,18 @@ func runSensorTests() {
     precondition(other == Reading(peak: 131.5, source: "TH0T", cpuAverage: 80, cpuMax: 80,
                                   gpuAverage: nil, battery: nil))
     let battery = Sensor.summarize(["TB0T": 38, "TB1T": .infinity, "TB2T": 36])
-    precondition(battery == Reading(peak: 38, source: "电池", cpuAverage: nil, cpuMax: nil,
+    precondition(battery == Reading(peak: nil, source: nil, cpuAverage: nil, cpuMax: nil,
                                     gpuAverage: nil, battery: 38))
-    let negative = Sensor.summarize(["Tp00": -12, "Te04": -8])
-    precondition(negative.peak == -8 && negative.source == "CPU" && negative.cpuAverage == -10)
+    precondition(Sensor.summarize(["TH0T": 155]) == .missing)
+    precondition(Sensor.summarize(["Tp00": -12, "Te04": -8, "TB0T": 189]) == .missing)
+    let limits = Sensor.summarize(["Tp00": 5, "Te04": 160, "Tg0C": 4.99, "Tg0D": 160.01,
+                                   "TB0T": 85, "TB1T": 85.01, "TH0T": 161])
+    precondition(limits == Reading(peak: 160, source: "CPU", cpuAverage: 82.5, cpuMax: 160,
+                                   gpuAverage: nil, battery: 85))
+    let low = Sensor.summarize(["Tg0D": 5, "TB0T": 1, "TB1T": 0.99])
+    precondition(low.peak == 5 && low.battery == 1 && low.source == "GPU")
+    let warmer = Sensor.summarize(["Tg0D": 35, "TB0T": 38])
+    precondition(warmer.peak == 38 && warmer.source == "电池")
 
     // 无有效读数的下一轮不能继承旧峰值或补零，未知前缀匹配也不能混入。
     precondition(Sensor.summarize([:]) == .missing)

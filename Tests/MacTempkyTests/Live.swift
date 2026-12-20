@@ -10,12 +10,24 @@ final class LiveTest: NSObject, NSApplicationDelegate {
     private var exitRequested = false
     private var deadline = 0.0
     private let center = NSWorkspace.shared.notificationCenter
+    private let batteryExpected = Sensor.expectsBattery(.current)
+
+    static func validReadings(_ fields: [String], batteryExpected: Bool) -> Bool {
+        // Peak, CPU average, CPU maximum and GPU average are mandatory on every profile.
+        func valid(_ text: String, in range: ClosedRange<Double>) -> Bool {
+            guard text.hasSuffix("°C"), let value = Double(text.dropLast(2)) else { return false }
+            return range.contains(value)
+        }
+        guard fields.count == 5, fields.prefix(4).allSatisfy({ valid($0, in: Sensor.componentRange) })
+        else { return false }
+        return (!batteryExpected && fields[4] == "不可用") || valid(fields[4], in: Sensor.batteryRange)
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         delegate.applicationDidFinishLaunching(n)
         let panels = NSApp.windows.filter { $0 is NSPanel && $0.styleMask.contains(.nonactivatingPanel) }
-        strip = panels.first { min($0.frame.width, $0.frame.height) < 48 }
-        card = panels.first { $0.frame.size == PanelLayout.cardSize }
+        strip = panels.first { $0.contentView?.subviews.contains { $0 is GlowView } == true }
+        card = panels.first { $0.contentView?.subviews.contains { $0.toolTip == "收起" } == true }
         precondition(strip.isVisible && !strip.canBecomeKey && !card.canBecomeKey)
         advance(after: 0.55)
     }
@@ -66,6 +78,9 @@ final class LiveTest: NSObject, NSApplicationDelegate {
             precondition(defaults.string(forKey: "panel.edge") == edge.rawValue)
             let bar = strip.contentView!.subviews.first { $0 is GlowView }!
             precondition((bar.frame.width > bar.frame.height) == edge.horizontal)
+            let fold = card.contentView!.subviews.first { $0.toolTip == "收起" } as! NSButton
+            let expected = NSImage(systemSymbolName: edge.collapseSymbol, accessibilityDescription: "收起")!
+            precondition(fold.image != nil && fold.image?.tiffRepresentation == expected.tiffRepresentation)
             if edge == .bottom {
                 let restored = PanelController()
                 restored.show()
@@ -76,11 +91,31 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         print("PASS 四边拖动、横竖切换、程序坞与菜单栏可用区、固定面板和恢复停靠位置")
     }
 
+    private func testCardResizing() {
+        let original = card.frame
+        defer { card.setFrame(original, display: false) }
+        let view = card.contentView!
+        for size in [CGSize(width: 215, height: 182), PanelLayout.cardSize] {
+            card.setFrame(CGRect(origin: original.origin, size: size), display: false)
+            view.layoutSubtreeIfNeeded()
+            precondition(abs(view.bounds.width - PanelLayout.cardSize.width) < 0.01)
+            precondition(abs(view.bounds.height - PanelLayout.cardSize.height) < 0.01)
+            for control in view.subviews {
+                let frame = control.convert(control.bounds, to: nil)
+                precondition(CGRect(origin: .zero, size: size).contains(frame))
+                if control is NSButton {
+                    let center = CGPoint(x: frame.midX, y: frame.midY)
+                    precondition(view.superview?.hitTest(center) === control)
+                }
+            }
+        }
+    }
+
     private func step() {
         defer { stage += 1 }
         let view = card.contentView!
         func readings() -> [String] {
-            view.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+            view.subviews.sorted { $0.frame.minY < $1.frame.minY }.compactMap { ($0 as? NSTextField)?.stringValue }
                 .filter { $0.hasSuffix("°C") || $0 == "不可用" }
         }
         switch stage {
@@ -98,8 +133,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         case 1, 2, 3, 5:
             let fields = readings()
             precondition(fields.count == 5 && !card.isKeyWindow)
-            let verified = Hardware.current.support == .verified
-            let waiting = verified ? fields.contains("不可用") : fields.first == "不可用"
+            let waiting = !Self.validReadings(fields, batteryExpected: batteryExpected)
             if (stage == 1 || stage == 5) && waiting &&
                ProcessInfo.processInfo.systemUptime < deadline {
                 // Initial connection and wake both require a fresh inventory of channel metadata.
@@ -121,6 +155,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
                 testDocking()
                 clickStrip()
                 precondition(!card.isVisible)
+                testCardResizing()
                 clickStrip()
                 precondition(card.isVisible)
                 let quit = view.subviews.compactMap { $0 as? NSButton }.first { $0.title == "退出" }!

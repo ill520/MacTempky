@@ -2,12 +2,13 @@ import AppKit
 import UniformTypeIdentifiers
 
 // Only these fields may leave memory, and only via the explicit save action.
-struct Diagnostic: Sendable, Equatable, Encodable {
-    enum State: String, Encodable, Sendable {
+struct Diagnostic: Sendable, Equatable, Codable {
+    enum State: String, Codable, Sendable {
         case checking, ready, unavailable, unsupported, noChannels
+        case partial, validationTimeout, timeout
     }
 
-    let schema = 1
+    let schema: Int
     let model: String
     let chip: String
     let support: Support
@@ -18,6 +19,7 @@ struct Diagnostic: Sendable, Equatable, Encodable {
     let accepted: [String: [String]]
 
     init(_ hardware: Hardware, state: State, inventory: [String] = [], active: Channels = Channels()) {
+        schema = 1
         model = hardware.model
         chip = hardware.chip
         support = hardware.support
@@ -48,6 +50,9 @@ struct Diagnostic: Sendable, Equatable, Encodable {
         case .unavailable: return "读取失败，稍后重试"
         case .noChannels: return "未找到可用测点"
         case .checking: return "正在校验测点"
+        case .partial: return "部分测点不可用"
+        case .validationTimeout: return "未通过测点校验，稍后重试"
+        case .timeout: return "读取超时，正在重连"
         case .ready: return support == .experimental ? "实验测温" : "实时温度"
         }
     }

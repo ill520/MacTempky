@@ -25,6 +25,7 @@ func runPanelTests() {
     for fraction: CGFloat in [-1, 0, 0.5, 1, 2] {
         let layout = PanelLayout(visible: frame, screen: screen, millimeters: mm, scale: 2, fraction: fraction)
         precondition(frame.contains(layout.handle) && frame.contains(layout.card))
+        precondition(layout.card.size == PanelLayout.cardSize)
         precondition(layout.handle.maxX == frame.maxX - 3 && layout.card.maxX < layout.handle.minX)
         precondition(layout.bar.size == CGSize(width: 7.5, height: 100))
         if fraction == 0.5 {
@@ -71,4 +72,46 @@ func runPanelTests() {
     let free = PanelLayout(visible: frame, screen: screen, millimeters: mm, scale: 2,
                            fraction: 1, edge: .top, floatingAt: mid)
     precondition(free.handle.midX == mid.x && abs(free.handle.midY - mid.y) <= 0.25)
+
+    let symbols: [PanelEdge: String] = [.top: "chevron.up", .bottom: "chevron.down",
+                                        .left: "chevron.left", .right: "chevron.right"]
+    for edge in PanelEdge.allCases {
+        precondition(edge.collapseSymbol == symbols[edge])
+        for (width, height) in [(640, 240), (265, 580), (1024, 212), (210, 180), (48, 40)] {
+            let area = CGRect(x: -900, y: 78, width: width, height: height)
+            let safe = area.insetBy(dx: 3, dy: 3)
+            for scale: CGFloat in [1, 2] {
+                for t: CGFloat in [0, 0.5, 1] {
+                    let layout = PanelLayout(visible: area, screen: screen, millimeters: mm,
+                                             scale: scale, fraction: t, edge: edge)
+                    let handle = layout.handle, card = layout.card
+                    precondition(safe.contains(handle) && safe.contains(card) && !card.isEmpty)
+                    let gap: CGFloat
+                    switch edge {
+                    case .left: gap = card.minX - handle.maxX
+                    case .right: gap = handle.minX - card.maxX
+                    case .top: gap = handle.minY - card.maxY
+                    case .bottom: gap = card.minY - handle.maxY
+                    }
+                    precondition(gap >= 8)
+                    let base = PanelLayout.cardSize
+                    precondition(abs(card.width / base.width - card.height / base.height) < 0.005)
+                    if min(width, height) >= 212 { precondition(card.height >= 180) }
+                }
+            }
+        }
+    }
+
+    let complete = ["55.1°C", "45.6°C", "55.1°C", "41.2°C", "32.0°C"]
+    precondition(LiveTest.validReadings(complete, batteryExpected: true))
+    for missing in complete.indices {
+        var fields = complete
+        fields[missing] = "不可用"
+        precondition(!LiveTest.validReadings(fields, batteryExpected: true))
+        precondition(LiveTest.validReadings(fields, batteryExpected: false) == (missing == 4))
+    }
+    precondition(!LiveTest.validReadings(["55.1°C", "不可用", "不可用", "不可用", "不可用"],
+                                         batteryExpected: false))
+    precondition(!LiveTest.validReadings(["55.1°C", "45.6°C", "55.1°C", "nan°C", "32.0°C"],
+                                         batteryExpected: true))
 }

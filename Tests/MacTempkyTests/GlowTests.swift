@@ -48,6 +48,18 @@ func runGlowTests() {
         precondition(abs(a.blueComponent - b.blueComponent) < 0.001)
     }
 
+    func rgba(_ width: Int, _ height: Int, draw: (CGContext) -> Void) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                    bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            draw(context)
+        }
+        return bytes
+    }
+
     // 离屏逐像素检查外框和填充裁剪。前后两帧只有电弧、粒子能变化。
     let width = 26, height = 236
     let rect = CGRect(x: 4, y: 4, width: 18, height: 228)
@@ -64,12 +76,7 @@ func runGlowTests() {
         } else {
             precondition(bolt.animation(forKey: "contents") == nil)
         }
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        bytes.withUnsafeMutableBytes { buffer in
-            let context = CGContext(data: buffer.baseAddress, width: width, height: height,
-                                    bitsPerComponent: 8, bytesPerRow: width * 4,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let bytes = rgba(width, height) { context in
             context.translateBy(x: rect.minX, y: rect.minY)
             shell.render(in: context)
         }
@@ -111,6 +118,19 @@ func runGlowTests() {
     gauge.layoutSubtreeIfNeeded()
     let movingFill = gauge.layer!.sublayers![0].sublayers![0].sublayers![0]
     precondition(movingFill.animation(forKey: "bounds") != nil)
+    // 转向后电弧应继续播放。取每列最低不透明度排除电弧和粒子，核对底层渐变。
+    let loop = movingFill.sublayers![0].animation(forKey: "contents") as! CAKeyframeAnimation
+    let frames = loop.values as! [CGImage]
+    precondition(frames.count == 90)
+    for image in frames {
+        let w = image.width, h = image.height
+        let bytes = rgba(w, h) { context in
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        func minAlpha(_ x: Int) -> UInt8 { (0..<h).map { bytes[($0 * w + x) * 4 + 3] }.min()! }
+        let center = minAlpha(w / 2)
+        precondition(center > 0 && minAlpha(0) > center && minAlpha(w - 1) > center)
+    }
     for y in 0..<height {
         for x in 0..<width {
             let offset = ((height - 1 - y) * width + x) * 4

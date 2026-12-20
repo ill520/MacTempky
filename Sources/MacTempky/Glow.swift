@@ -305,10 +305,14 @@ final class GlowView: NSView {
         }
     }
 
-    private nonisolated static let firstFrame = makeFrame(0)
-    private nonisolated static let frames: [CGImage] = (0..<90).compactMap(makeFrame)
+    // 首帧和后台预生成各自创建渐变。跨线程只共享缓存好的图像。
+    private nonisolated static let firstFrame = makeFrame(0, groove: makeGroove())
+    private nonisolated static let frames: [CGImage] = {
+        let groove = makeGroove()
+        return (0..<90).compactMap { makeFrame($0, groove: groove) }
+    }()
 
-    private nonisolated static func makeFrame(_ frame: Int) -> CGImage? {
+    private nonisolated static func makeFrame(_ frame: Int, groove: CGGradient?) -> CGImage? {
         texture { c, box in
             if let groove {
                 c.drawLinearGradient(groove, start: .zero, end: CGPoint(x: box.width, y: 0), options: [])
@@ -317,12 +321,12 @@ final class GlowView: NSView {
         }
     }
 
-    private nonisolated static let groove: CGGradient? = {
+    private nonisolated static func makeGroove() -> CGGradient? {
         let edge = NSColor(srgbRed: 1, green: 0, blue: 0.97, alpha: 0.67).cgColor
         let center = NSColor(srgbRed: 0.19, green: 0, blue: 0.60, alpha: 0.53).cgColor
         return CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
                           colors: [edge, center, edge] as CFArray, locations: [0, 0.5, 1])
-    }()
+    }
 
     private nonisolated static func arc(in fill: CGRect, progress: Double, context c: CGContext) {
         // 连续相位让折线游走，同一时刻重绘不会随机跳位。

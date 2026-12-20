@@ -2,6 +2,19 @@ import AppKit
 
 @main enum Tests {
     @MainActor static func main() throws {
+        if let argument = CommandLine.arguments.dropFirst().first {
+            if argument == SensorService.argument {
+                SensorService.run()
+                return
+            }
+            if argument == "--experimental-worker" {
+                let sensor = Sensor(hardware: Hardware(model: "Mac0,0", chip: Hardware.current.chip))
+                defer { sensor.close() }
+                SensorService.serve { sensor.read() }
+                return
+            }
+            if runSamplingFixture(argument) { return }
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         runSensorTests()
@@ -24,19 +37,25 @@ import AppKit
                 print("当前机型不在实验范围内")
                 exit(2)
             }
-            // Exercise discovery even on a Mac with a verified profile.
-            let probe = Sensor(hardware: Hardware(model: "Mac0,0", chip: Hardware.current.chip))
-            defer { probe.close() }
-            var found = false
-            for n in 1...6 {
-                let reading = probe.read()
-                let keys = probe.active
-                print("实验采样", n, "发现", probe.inventory.count, "CPU", keys.cpu.count,
-                      "GPU", keys.gpu.count, "电池", keys.battery.count)
-                if reading.peak != nil { found = true }
-                if n < 6 { Thread.sleep(forTimeInterval: 1) }
+            // Use the production transport and require two consecutive complete replies.
+            var rounds = 0
+            var complete = 0
+            let probe = Sampling(argument: { "--experimental-worker" }) { reading in
+                rounds += 1
+                complete = reading.passedValidation ? complete + 1 : 0
+                let report = reading.diagnostic
+                let keys = report?.accepted ?? [:]
+                print("实验采样", rounds, report?.status ?? "无响应", "发现", report?.temperatureKeys.count ?? 0,
+                      "CPU", keys["cpu"]?.count ?? 0, "GPU", keys["gpu"]?.count ?? 0,
+                      "电池", keys["battery"]?.count ?? 0)
             }
-            if !found { print("未取得通过校验的温度"); exit(3) }
+            probe.resume()
+            let deadline = ProcessInfo.processInfo.systemUptime + 15
+            while rounds < 6 && ProcessInfo.processInfo.systemUptime < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+            probe.suspend()
+            if rounds < 6 || complete < 2 { print("采样未完成或测点不全，请检查上方各组结果"); exit(3) }
         }
         if CommandLine.arguments.contains("--live") {
             let test = LiveTest()

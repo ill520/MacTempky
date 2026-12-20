@@ -75,12 +75,43 @@ struct Qualification {
         var accepted = false
     }
     private var history: [String: Evidence] = [:]
+    private var batteryPairs: [Set<String>: Int] = [:]
 
-    mutating func select(_ groups: Channels, values: [String: Double], reference: Double?) -> Channels {
+    private mutating func selectBattery(_ keys: [String], values: [String: Double],
+                                        reference: Double?) -> [String] {
+        let cells = keys.compactMap { key -> (key: String, value: Double)? in
+            guard let value = values[key], Sensor.batteryRange.contains(value) else { return nil }
+            return (key, value)
+        }
+        if let reference, Sensor.batteryRange.contains(reference) {
+            batteryPairs.removeAll()
+            return cells.filter { abs($0.value - reference) <= 3 }.map(\.key)
+        }
+
+        // 无有效系统参考时，同一对电池键需连续三轮一致。缺测、越界或更换搭档均重新计数。
+        var current: [Set<String>: Int] = [:]
+        var accepted = Set<String>()
+        for (index, cell) in cells.enumerated() {
+            for peer in cells.dropFirst(index + 1) where peer.key != cell.key && abs(cell.value - peer.value) <= 3 {
+                let pair: Set = [cell.key, peer.key]
+                let count = min(3, batteryPairs[pair, default: 0] + 1)
+                current[pair] = count
+                if count == 3 { accepted.formUnion(pair) }
+            }
+        }
+        batteryPairs = current
+        return cells.map(\.key).filter(accepted.contains)
+    }
+
+    mutating func select(_ groups: Channels, values: [String: Double], reference: Double?,
+                         verified: Bool = false) -> Channels {
+        func valid(_ key: String) -> Bool {
+            values[key].map(Sensor.componentRange.contains) == true
+        }
         func corroborated(_ keys: [String]) -> [String] {
             var eligible: [String] = []
             for key in keys {
-                guard let v = values[key], v.isFinite, (5...160).contains(v) else {
+                guard let v = values[key], Sensor.componentRange.contains(v) else {
                     history[key] = nil
                     continue
                 }
@@ -98,29 +129,41 @@ struct Qualification {
             // Once qualified, do not hide an isolated hot spot or average it away.
             return eligible.filter { history[$0]?.accepted == true }
         }
-        let cells = groups.battery.filter { key in
-            guard let v = values[key], (1...85).contains(v) else {
-                history[key] = nil
-                return false
-            }
-            if let reference {
-                history[key] = nil
-                return (1...85).contains(reference) && abs(v - reference) <= 3
-            }
-            // Some Macs omit the registry reference. Require two agreeing battery keys
-            // across three consecutive samples; a lone reading cannot qualify.
-            guard groups.battery.contains(where: { other in
-                guard other != key, let peer = values[other], (1...85).contains(peer) else { return false }
-                return abs(v - peer) <= 3
-            }) else {
-                history[key] = nil
-                return false
-            }
-            var e = history[key] ?? Evidence(first: v)
-            e.count = min(3, e.count + 1)
-            history[key] = e
-            return e.count == 3
+        let cells = selectBattery(groups.battery, values: values, reference: reference)
+        if verified {
+            return Channels(cpu: groups.cpu.filter(valid), gpu: groups.gpu.filter(valid),
+                            battery: cells, other: groups.other.filter(valid))
         }
         return Channels(cpu: corroborated(groups.cpu), gpu: corroborated(groups.gpu), battery: cells)
+    }
+}
+
+struct ChannelValidation {
+    private var evidence = Qualification()
+    private var emptyBatches = 0
+    private var withoutProcessor = 0
+    private(set) var active = Channels()
+
+    mutating func evaluate(_ hardware: Hardware, candidates: Channels, inventory: [String],
+                           values: [String: Double], reference: Double?, batteryExpected: Bool) -> Reading {
+        active = evidence.select(candidates, values: values, reference: reference,
+                                 verified: hardware.support == .verified)
+        var result = Sensor.summarize(values, groups: active)
+        emptyBatches = values.isEmpty ? emptyBatches + 1 : 0
+        withoutProcessor = result.peak == nil ? withoutProcessor + 1 : 0
+        let state: Diagnostic.State
+        if emptyBatches >= 3 {
+            state = .unavailable
+        } else if withoutProcessor >= 12 {
+            state = .validationTimeout
+        } else if result.peak == nil && result.battery == nil {
+            state = .checking
+        } else if !result.hasProcessorReadings || (batteryExpected && result.battery == nil) {
+            state = .partial
+        } else {
+            state = .ready
+        }
+        result.diagnostic = Diagnostic(hardware, state: state, inventory: inventory, active: active)
+        return result
     }
 }
