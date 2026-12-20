@@ -18,8 +18,8 @@ for v in 14 15 26 27; do
     continue
   fi
   flags=(-swift-version 5 -parse-as-library -whole-module-optimization -Onone -target "arm64-apple-macosx$v.0")
-  app="$out/ThermoBar$v"
-  swiftc "$flags[@]" Sources/ThermoBar/*.swift -o "$app"
+  app="$out/MacTempky$v"
+  swiftc "$flags[@]" Sources/MacTempky/*.swift -o "$app"
   xcrun vtool -show-build "$app" | awk -v want="$v.0" '
     $1=="platform" && $2=="MACOS" { platform=1 }
     $1=="minos" && $2==want { version=1 }
@@ -30,7 +30,7 @@ for v in 14 15 26 27; do
     echo "SKIP runtime for target $v — host too old"
     continue
   fi
-  swiftc "$flags[@]" -D THERMOBAR_TESTS Sources/ThermoBar/*.swift Tests/ThermoBarTests/*.swift -o "$out/tests$v"
+  swiftc "$flags[@]" -D MACTEMPKY_TESTS Sources/MacTempky/*.swift Tests/MacTempkyTests/*.swift -o "$out/tests$v"
   echo "Running on macOS $host (deployment target $v)"
   "$out/tests$v"
 done

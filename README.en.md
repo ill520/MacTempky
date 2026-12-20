@@ -1,4 +1,4 @@
-# ThermoBar
+# MacTempky
 
 A slim temperature indicator for the right edge of a Mac display. The bar tracks the highest valid reading in the current sample. Hover to see CPU average, CPU peak, GPU average and battery temperature.
 
@@ -12,7 +12,7 @@ A slim temperature indicator for the right edge of a Mac display. The bar tracks
 
 ## Run
 
-1. On Apple silicon, install Apple's command line developer tools if needed. From the project folder, run `./build.sh` and then `open -g .build/release/ThermoBar.app`. Quit older copies first. The app is ad hoc signed for local use.
+1. On Apple silicon, install Apple's command line developer tools if needed. From the project folder, run `./build.sh` and then `open -g .build/release/MacTempky.app`. Quit older copies first. The app is ad hoc signed for local use.
 2. Find the thin bar on the right edge of the screen. There is no main window or Dock icon. Hover to preview, click to pin, click again to collapse. Drag vertically to reposition. Right-click to switch screens or quit.
 3. The interface is in Simplified Chinese. Choose 退出 to quit. Right-click and choose 导出兼容性报告… to save an optional JSON report. Review the file before sharing it.
 
@@ -22,6 +22,6 @@ The app polls AppleSMC about once per second, without elevated privileges. Senso
 
 A gray cross indicates no valid reading. 不可用 means unavailable. 实验最高 indicates experimental assignment. Waiting for changing sensors can take more than three samples. The height saturates at 130°C. A clipped lightning effect activates above 80°C. Neither threshold represents a system thermal alert.
 
-ThermoBar has no third-party dependencies or network calls. Only screen and position preferences persist automatically. It does not write sensor data to hardware or log temperature history. Manual reports omit raw temperatures, usernames, serial numbers and paths.
+MacTempky has no third-party dependencies or network calls. Only screen and position preferences persist automatically. It does not write sensor data to hardware or log temperature history. Manual reports omit raw temperatures, usernames, serial numbers and paths.
 
 Run `./test.sh` for offline tests. See [Compatibility](COMPATIBILITY.md) for device and deployment-target checks.

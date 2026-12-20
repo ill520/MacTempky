@@ -49,9 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-#if !THERMOBAR_TESTS
+#if !MACTEMPKY_TESTS
 @main
-enum ThermoBar {
+enum MacTempky {
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)

@@ -56,7 +56,7 @@ struct Diagnostic: Sendable, Equatable, Encodable {
         let dialog = NSSavePanel()
         dialog.title = "导出兼容性报告"
         dialog.message = "仅保存机型、芯片、系统与应用版本、测点键名和校验状态。无温度值和序列号，不会上传。"
-        dialog.nameFieldStringValue = "ThermoBar-diagnostic.json"
+        dialog.nameFieldStringValue = "MacTempky-diagnostic.json"
         dialog.allowedContentTypes = [.json]
         dialog.canCreateDirectories = true
         NSApp.activate()

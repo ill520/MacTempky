@@ -9,7 +9,7 @@ extension Sensor: TemperatureReader {}
 
 // Confine the non-thread-safe reader (including close and reconnect) to one queue.
 private final class SensorWorker: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "ThermoBar.sensors", qos: .utility)
+    private let queue = DispatchQueue(label: "MacTempky.sensors", qos: .utility)
     private let reader: TemperatureReader
 
     init(_ reader: TemperatureReader) { self.reader = reader }

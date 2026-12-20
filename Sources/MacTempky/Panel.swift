@@ -147,7 +147,7 @@ private final class DetailCard: PanelSurface {
                             target: self, action: #selector(collapse))
         pin.target = self
         pin.action = #selector(togglePin)
-        exit.toolTip = "退出 ThermoBar"
+        exit.toolTip = "退出 MacTempky"
         fold.toolTip = "收起"
         for (button, x) in [(pin, 143), (fold, 174), (exit, 206)] {
             button.frame = CGRect(x: x, y: 9, width: button === exit ? 44 : 30, height: 29)
@@ -233,7 +233,7 @@ final class PanelController: NSObject {
         handle.addSubview(glow)
         handle.setAccessibilityElement(true)
         handle.setAccessibilityRole(.button)
-        handle.setAccessibilityLabel("ThermoBar 温度详情")
+        handle.setAccessibilityLabel("MacTempky 温度详情")
         cardWindow.hasShadow = true
         NotificationCenter.default.addObserver(self, selector: #selector(reposition),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -365,7 +365,7 @@ final class PanelController: NSObject {
     func contextMenu() -> NSMenu {
         let menu = NSMenu()
         let status = latest?.diagnostic?.status ?? "等待读数"
-        menu.addItem(withTitle: "ThermoBar · " + status, action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "MacTempky · " + status, action: nil, keyEquivalent: "")
         menu.addItem(withTitle: "导出兼容性报告…", action: #selector(exportReport),
                      keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -379,7 +379,7 @@ final class PanelController: NSObject {
             }
             menu.addItem(.separator())
         }
-        menu.addItem(withTitle: "退出 ThermoBar", action: #selector(NSApplication.terminate(_:)),
+        menu.addItem(withTitle: "退出 MacTempky", action: #selector(NSApplication.terminate(_:)),
                      keyEquivalent: "q").target = NSApp
         return menu
     }

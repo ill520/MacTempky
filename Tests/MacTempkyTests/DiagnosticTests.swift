@@ -38,7 +38,7 @@ func runSaveDialogTest() {
     while Date() < until {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         if let dialog = NSApp.windows.compactMap({ $0 as? NSSavePanel }).first(where: { $0.isVisible }) {
-            precondition(dialog.nameFieldStringValue == "ThermoBar-diagnostic.json")
+            precondition(dialog.nameFieldStringValue == "MacTempky-diagnostic.json")
             dialog.cancel(nil)
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
             precondition(!dialog.isVisible)
