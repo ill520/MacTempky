@@ -26,6 +26,8 @@ A separate local worker handles sensor access, so Activity Monitor may show two 
 
 The chart shows up to 24 hours of sampled peaks using the bar's temperature colors. It starts with a one-minute axis and grows as data accumulates. Dense samples are averaged for display while the actual high and low points remain visible. Hover over the chart for their times. Gaps indicate missing samples, sleep or time outside the app.
 
+The vertical scale stays fixed from −10°C to 130°C with a midpoint at 60°C. Higher readings appear at the top of the plot. The peak label and local history keep the actual value.
+
 MacTempky stores screen preferences and a local SQLite history of timestamps, bar temperatures and breaks in the line. It saves about every 30 seconds, on sleep and on normal exit. Expired samples are excluded from display and deleted at startup and on save. If saving fails, 未存盘 indicates that recent samples are only in memory. There are no network calls. Diagnostic reports exclude temperature history and personal identifiers.
 
 Run `./test.sh` for offline tests. See [Compatibility](COMPATIBILITY.md) for device and deployment-target checks.

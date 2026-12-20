@@ -88,6 +88,24 @@ func runHistoryTests() throws {
     let fallback = snapshot(blocked, at: now)
     precondition(fallback.storageFailed && fallback.high?.degrees == 42)
     checkChartPalette()
+    let graph = CGRect(x: 35, y: 26, width: 198, height: 51)
+    precondition(TemperatureChart.y(for: -10, in: graph) == graph.maxY)
+    precondition(TemperatureChart.y(for: 60, in: graph) == graph.midY)
+    precondition(TemperatureChart.y(for: 130, in: graph) == graph.minY)
+    precondition(TemperatureChart.y(for: -20, in: graph) == graph.maxY)
+    for extremes in [(59.9, 60.1), (5.0, 160.0), (60.0, 60.0)] {
+        var samples = TemperatureSeries()
+        _ = samples.record(extremes.0, at: now - 2)
+        _ = samples.record(60, at: now - 1)
+        _ = samples.record(extremes.1, at: now)
+        let chart = TemperaturePlot(points: samples.points, now: now)
+        precondition(chart.high?.degrees == extremes.1 && chart.low?.degrees == extremes.0)
+        precondition(TemperatureChart.y(for: chart.runs[0][1].degrees, in: graph) == graph.midY)
+        if extremes.1 > 130 {
+            precondition(TemperatureChart.y(for: chart.high!.degrees, in: graph) == graph.minY)
+        }
+    }
+    print("PASS 固定纵轴 −10°C、60°C、130°C，超范围保留原始极值")
     print("PASS 24 小时滚动、极值、断点、重启恢复、存储失败和温标")
 }
 
@@ -95,17 +113,17 @@ func runHistoryTests() throws {
 private func checkChartPalette() {
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     // Use a tenth of a degree per pixel to limit rasterization error near steep stops.
-    let context = CGContext(data: nil, width: 1310, height: 1, bitsPerComponent: 8,
+    let context = CGContext(data: nil, width: 1410, height: 1, bitsPerComponent: 8,
                             bytesPerRow: 0, space: colorSpace,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    let gradient = Palette.gradient(from: 0, to: 130)!
+    let gradient = Palette.gradient(from: TemperatureChart.scale.lowerBound, to: TemperatureChart.scale.upperBound)!
     context.drawLinearGradient(gradient, start: CGPoint(x: 0.5, y: 0),
-                               end: CGPoint(x: 1300.5, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                               end: CGPoint(x: 1400.5, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
-    for t in 0...130 {
+    for t in -10...130 {
         let color = Palette.color(Double(t))
         for (i, channel) in [color.redComponent, color.greenComponent, color.blueComponent].enumerated() {
-            precondition(abs(Double(pixels[t * 10 * 4 + i]) - channel * 255) < 3)
+            precondition(abs(Double(pixels[(t + 10) * 10 * 4 + i]) - channel * 255) < 3)
         }
     }
 }

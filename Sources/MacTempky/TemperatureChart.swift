@@ -61,12 +61,21 @@ struct TemperaturePlot: Sendable {
 }
 
 final class TemperatureChart: NSView {
+    static let scale = -10.0...130.0
+
+    // Clamp only the plotted position. Peak labels and saved readings retain their actual values.
+    static func y(for degrees: Double, in graph: CGRect) -> CGFloat {
+        let value = min(scale.upperBound, max(scale.lowerBound, degrees))
+        let fraction = (value - scale.lowerBound) / (scale.upperBound - scale.lowerBound)
+        return graph.maxY - graph.height * fraction
+    }
+
     private(set) var plot: TemperaturePlot?
     override var isFlipped: Bool { true }
 
     func present(_ data: TemperaturePlot) {
         plot = data
-        var description = "近 24 小时内的侧边条温度"
+        var description = "近 24 小时内的侧边条温度，纵轴固定为 −10°C 至 130°C"
         if let low = data.low, let high = data.high {
             func summary(_ point: TemperaturePoint) -> String {
                 let date = Date(timeIntervalSince1970: point.time)
@@ -94,14 +103,19 @@ final class TemperatureChart: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let muted = NSColor(srgbRed: 0.66, green: 0.72, blue: 0.82, alpha: 1)
-        let area = bounds.insetBy(dx: 5, dy: 0)
-        let graph = CGRect(x: area.minX, y: 26, width: area.width, height: bounds.height - 46)
+        let graph = CGRect(x: 35, y: 26, width: bounds.width - 40, height: bounds.height - 46)
         text("近 24 小时", at: 1, y: 1, size: 11.5, weight: .semibold)
         if plot?.storageFailed == true {
             text("未存盘", at: 62, y: 2, size: 9, color: .systemOrange)
         }
+        let ticks = [Self.scale.upperBound, 60, Self.scale.lowerBound]
+        for tick in ticks {
+            let y = Self.y(for: tick, in: graph)
+            let label = String(Int(tick)).replacingOccurrences(of: "-", with: "−") + "°C"
+            text(label, at: graph.minX - 7, y: y - 6, size: 9, align: 1, color: muted)
+        }
         guard let plot, let high = plot.high, let low = plot.low else {
-            text("等待有效温度", at: bounds.midX, y: bounds.midY, size: 11, align: 0.5, color: muted)
+            text("等待有效温度", at: graph.midX, y: graph.midY - 7, size: 11, align: 0.5, color: muted)
             return
         }
         for (symbol, point, x) in [("↑", high, bounds.maxX - 64), ("↓", low, bounds.maxX - 1)] {
@@ -118,27 +132,25 @@ final class TemperatureChart: NSView {
             return String(Int(seconds)) + " 秒前"
         }
         for (label, anchor) in [(age(plot.span), 0.0), (age(plot.span / 2), 0.5), ("现在", 1.0)] {
-            text(label, at: bounds.width * anchor, y: bounds.height - 13, size: 9.5,
+            text(label, at: graph.minX + graph.width * anchor, y: bounds.height - 13, size: 9.5,
                  align: anchor, color: muted, weight: .regular)
         }
         ctx.saveGState()
         ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.15))
         ctx.setLineWidth(0.6)
         ctx.setLineDash(phase: 0, lengths: [2, 3])
-        for y in [graph.minY, graph.midY, graph.maxY] {
+        for tick in ticks {
+            let y = Self.y(for: tick, in: graph)
             ctx.move(to: CGPoint(x: graph.minX, y: y))
             ctx.addLine(to: CGPoint(x: graph.maxX, y: y))
         }
         ctx.strokePath()
         ctx.restoreGState()
-        let middle = (high.degrees + low.degrees) / 2
-        let range = max(12, (high.degrees - low.degrees) * 1.12)
-        let floor = middle - range / 2
         func position(_ p: TemperaturePoint) -> CGPoint {
             CGPoint(x: graph.maxX - graph.width * (plot.now - p.time) / plot.span,
-                    y: graph.maxY - graph.height * (p.degrees - floor) / range)
+                    y: Self.y(for: p.degrees, in: graph))
         }
-        guard let ramp = Palette.gradient(from: floor, to: floor + range) else { return }
+        guard let ramp = Palette.gradient(from: Self.scale.lowerBound, to: Self.scale.upperBound) else { return }
         func paint(_ path: CGPath, alpha: CGFloat) {
             ctx.saveGState()
             ctx.addPath(path)
