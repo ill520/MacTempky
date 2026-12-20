@@ -20,6 +20,7 @@ import AppKit
         runSensorTests()
         runHardwareTests()
         try runDiagnosticTests()
+        try runHistoryTests()
         print("PASS 诊断导出与字段范围")
         print("PASS 传感器")
         runSamplingTests()

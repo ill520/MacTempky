@@ -12,6 +12,15 @@ enum Palette {
         (100, 0xf806d5), (110, 0xe603fb), (120, 0xd900ff), (130, 0xce00ff)
     ]
 
+    static func gradient(from low: Double, to high: Double) -> CGGradient? {
+        guard high > low else { return nil }
+        let ticks = [low] + stops.map(\.0).filter { $0 > low && $0 < high } + [high]
+        let colors = ticks.map { color($0).cgColor }
+        let locations = ticks.map { CGFloat(($0 - low) / (high - low)) }
+        return CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                          colors: colors as CFArray, locations: locations)
+    }
+
     static func color(_ temperature: Double) -> NSColor {
         guard temperature.isFinite else { return .secondaryLabelColor }
         let t = min(130, max(0, temperature))

@@ -115,7 +115,9 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         defer { stage += 1 }
         let view = card.contentView!
         func readings() -> [String] {
-            view.subviews.sorted { $0.frame.minY < $1.frame.minY }.compactMap { ($0 as? NSTextField)?.stringValue }
+            view.subviews.sorted {
+                ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX)
+            }.compactMap { ($0 as? NSTextField)?.stringValue }
                 .filter { $0.hasSuffix("°C") || $0 == "不可用" }
         }
         switch stage {
@@ -145,13 +147,26 @@ final class LiveTest: NSObject, NSApplicationDelegate {
                 print("阶段 \(stage) 未取得有效读数，请先检查机型并尝试 ./test.sh --probe")
                 exit(3)
             }
-            print("PASS 实时读数", fields.joined(separator: " / "))
+            print("PASS 真机实时读数与部件完整性")
             if stage == 3 {
+                let graph = view.subviews.compactMap { $0 as? TemperatureChart }.first!
+                precondition(graph.plot?.high != nil && graph.plot?.low != nil)
+                precondition(graph.plot!.runs.flatMap { $0 }.count > 1)
+                precondition(view.bounds.contains(graph.frame))
+                let tiles = view.subviews.filter { $0.frame.size == CGSize(width: 55, height: 55) }
+                precondition(tiles.count == 4 && tiles.allSatisfy { $0.frame.maxY < graph.frame.minY })
                 center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
                 center.post(name: NSWorkspace.willSleepNotification, object: nil)
                 center.post(name: NSWorkspace.didWakeNotification, object: nil)
                 advance(after: 1.2)
             } else if stage == 5 {
+                let graph = view.subviews.compactMap { $0 as? TemperatureChart }.first!
+                let until = Date(timeIntervalSinceNow: 1)
+                while (graph.plot?.runs.count ?? 0) < 2 && Date() < until {
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                }
+                precondition(graph.plot!.runs.count >= 2)
+                print("PASS 原尺寸四方块、实时曲线刷新和休眠断线")
                 testDocking()
                 clickStrip()
                 precondition(!card.isVisible)

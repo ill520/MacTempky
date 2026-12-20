@@ -194,6 +194,7 @@ private final class DetailCard: PanelSurface {
     private var foldEdge: PanelEdge?
     private let source = NSTextField(labelWithString: "")
     private let peak = NSTextField(labelWithString: "")
+    let chart = TemperatureChart(frame: CGRect(x: 12, y: 116, width: 238, height: 97))
     private var values = [NSTextField]()
     override var isFlipped: Bool { true }
 
@@ -220,7 +221,7 @@ private final class DetailCard: PanelSurface {
             field.lineBreakMode = .byTruncatingTail
             addSubview(field)
         }
-        label(NSTextField(labelWithString: "实时温度"), CGRect(x: 17, y: 13, width: 108, height: 24), size: 16)
+        label(NSTextField(labelWithString: "实时温度"), CGRect(x: 12, y: 9, width: 66, height: 21), size: 15)
         let exit = NSButton(title: "退出", target: NSApp, action: #selector(NSApplication.terminate(_:)))
         fold.target = self
         fold.action = #selector(collapse)
@@ -238,28 +239,33 @@ private final class DetailCard: PanelSurface {
             button.setAccessibilityLabel(button.toolTip)
             addSubview(button)
         }
-        label(source, CGRect(x: 17, y: 41, width: 154, height: 19), size: 12)
-        source.textColor = NSColor(white: 0.8, alpha: 1)
-        label(peak, CGRect(x: 172, y: 40, width: 73, height: 20), size: 13, numeric: true)
-        let rule = NSBox(frame: CGRect(x: 18, y: 66, width: 226, height: 1))
-        rule.boxType = .separator
-        addSubview(rule)
-
-        let rows = [("cpu", "CPU 平均"), ("arrow.up.to.line", "CPU 最高"),
-                    ("square.3.layers.3d", "GPU 平均"), ("battery.75", "电池温度")]
-        for (index, row) in rows.enumerated() {
-            let y = CGFloat(81 + index * 35)
-            let icon = NSImageView(frame: CGRect(x: 18, y: y, width: 19, height: 19))
-            icon.image = NSImage(systemSymbolName: row.0, accessibilityDescription: nil)
-            icon.contentTintColor = NSColor(white: 0.83, alpha: 1)
-            addSubview(icon)
-            let name = NSTextField(labelWithString: row.1)
-            label(name, CGRect(x: 45, y: y, width: 103, height: 22), size: 14)
+        label(source, CGRect(x: 12, y: 30, width: 229, height: 16), size: 10.5)
+        source.textColor = NSColor(white: 0.77, alpha: 1)
+        label(peak, CGRect(x: 80, y: 9, width: 64, height: 21), size: 15, numeric: true)
+        peak.alignment = .left
+        peak.setAccessibilityLabel("当前最高温度")
+        for (index, title) in ["CPU 平均", "CPU 最高", "GPU 平均", "电池温度"].enumerated() {
+            let x = CGFloat(12 + index * 61)
+            let tile = NSView(frame: CGRect(x: x, y: 50, width: 55, height: 55))
+            tile.wantsLayer = true
+            tile.layer?.cornerRadius = 10
+            tile.layer?.cornerCurve = .continuous
+            tile.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.065).cgColor
+            tile.layer?.borderWidth = 0.5
+            tile.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            addSubview(tile)
+            let name = NSTextField(labelWithString: title)
+            label(name, CGRect(x: x, y: 59, width: 55, height: 15), size: 10)
+            name.alignment = .center
+            name.textColor = NSColor(white: 0.82, alpha: 1)
             if index == 3 { name.toolTip = "电池有效测点中的最高温度" }
             let value = NSTextField(labelWithString: "")
-            label(value, CGRect(x: 148, y: y - 1, width: 97, height: 23), size: 16, numeric: true)
+            label(value, CGRect(x: x, y: 77, width: 55, height: 20), size: 13, numeric: true)
+            value.alignment = .center
+            value.setAccessibilityLabel(title)
             values.append(value)
         }
+        addSubview(chart)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -295,6 +301,9 @@ private final class DetailCard: PanelSurface {
         let data = [reading?.peak, reading?.cpuAverage, reading?.cpuMax, reading?.gpuAverage, reading?.battery]
         for (field, value) in zip([peak] + values, data) {
             field.stringValue = value.map { String(format: "%.1f°C", $0) } ?? "不可用"
+            let wide = field.stringValue.count >= 7
+            let size: CGFloat = field === peak ? (wide ? 13 : 15) : (wide ? 10.5 : 13)
+            field.font = .monospacedDigitSystemFont(ofSize: size, weight: .semibold)
             field.textColor = value.map { Palette.color($0) } ?? .lightGray
         }
     }
@@ -305,6 +314,7 @@ final class PanelController: NSObject {
     private let handle = PanelSurface(frame: CGRect(x: 0, y: 0, width: 16, height: 100))
     private let glow = GlowView(frame: CGRect(x: 4, y: 0, width: 8, height: 100))
     private let detail = DetailCard()
+    private let history = TemperatureHistory()
     private let stripWindow: OverlayPanel
     private let cardWindow: OverlayPanel
     private var mode: PanelMode = .idle
@@ -344,6 +354,7 @@ final class PanelController: NSObject {
     }
 
     func close() {
+        history.flush()
         NSObject.cancelPreviousPerformRequests(withTarget: self)
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -353,14 +364,24 @@ final class PanelController: NSObject {
 
     func update(_ reading: Reading) {
         latest = reading
+        history.record(reading.peak)
         // Recheck the work area on the existing sampling cadence when Dock settings change.
         if !dragging, stripWindow.isVisible { reposition() }
         glow.update(reading.peak)
         handle.setAccessibilityValue(reading.peak.map { String(format: "%.1f°C", $0) } ?? "不可用")
-        if mode.expanded { detail.update(reading) }
+        if mode.expanded { refreshDetail() }
+    }
+
+    private func refreshDetail() {
+        detail.update(latest)
+        history.snapshot { [weak self] plot in
+            guard let self, self.mode.expanded else { return }
+            self.detail.chart.present(plot)
+        }
     }
 
     func setPaused(_ paused: Bool) {
+        if paused { history.flush() }
         glow.setPaused(paused)
         if !paused { reposition() }
     }
@@ -390,7 +411,7 @@ final class PanelController: NSObject {
     private func render() {
         if mode.expanded {
             detail.setPinned(mode == .pinned)
-            detail.update(latest)
+            refreshDetail()
             cardWindow.orderFrontRegardless()
         } else {
             cardWindow.orderOut(nil)

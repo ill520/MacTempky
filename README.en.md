@@ -24,6 +24,8 @@ A gray cross means neither CPU nor GPU currently has a valid reading. A corrobor
 
 A separate local worker handles sensor access, so Activity Monitor may show two processes. If a request stalls for about two seconds, the UI clears stale values and attempts to restart the worker. Repeated failures increase the retry delay. After twelve consecutive samples without CPU or GPU readings, the worker waits ten seconds before rediscovering channels.
 
-MacTempky has no third-party dependencies or network calls. Only screen and position preferences persist automatically. It does not write sensor data to hardware or log temperature history. Manual reports omit raw temperatures, usernames, serial numbers and paths.
+The chart shows up to 24 hours of sampled peaks using the bar's temperature colors. It starts with a one-minute axis and grows as data accumulates. Dense samples are averaged for display while the actual high and low points remain visible. Hover over the chart for their times. Gaps indicate missing samples, sleep or time outside the app.
+
+MacTempky stores screen preferences and a local SQLite history of timestamps, bar temperatures and breaks in the line. It saves about every 30 seconds, on sleep and on normal exit. Expired samples are excluded from display and deleted at startup and on save. If saving fails, 未存盘 indicates that recent samples are only in memory. There are no network calls. Diagnostic reports exclude temperature history and personal identifiers.
 
 Run `./test.sh` for offline tests. See [Compatibility](COMPATIBILITY.md) for device and deployment-target checks.
