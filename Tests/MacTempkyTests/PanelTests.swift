@@ -2,6 +2,11 @@ import AppKit
 
 @MainActor
 func runPanelTests() {
+    precondition(DisplayChoice.index(preferred: "external", keys: []) == nil)
+    precondition(DisplayChoice.index(preferred: "external", keys: ["internal"]) == 0)
+    precondition(DisplayChoice.index(preferred: "external", keys: ["internal", "external"]) == 1)
+    precondition(DisplayChoice.index(preferred: "external", keys: ["external", "internal"]) == 0)
+    precondition(DisplayChoice.index(preferred: nil, keys: ["internal", nil]) == 0)
     var mode = PanelMode.idle
     precondition(!mode.expanded)
     mode.enter()

@@ -6,6 +6,31 @@ import Foundation
 final class Sensor {
     private var connection: io_connect_t = 0
     private var readable: [String] = []
+    private var formats: [String: TemperatureFormat] = [:]
+
+    enum TemperatureFormat: UInt32 {
+        case float = 0x666c7420 // flt
+        case fixed = 0x73703738 // sp78
+
+        var size: UInt32 { self == .float ? 4 : 2 }
+
+        init?(type: UInt32, bytes: UInt32) {
+            guard let format = Self(rawValue: type), bytes == format.size else { return nil }
+            self = format
+        }
+
+        func decode(_ word: UInt32) -> Double? {
+            switch self {
+            case .float:
+                let value = Float(bitPattern: word)
+                return value.isFinite ? Double(value) : nil
+            case .fixed:
+                // First two bytes in wire order, 8 fractional bits.
+                let raw = UInt16(bigEndian: UInt16(truncatingIfNeeded: word))
+                return Double(Int16(bitPattern: raw)) / 256
+            }
+        }
+    }
     let hardware: Hardware
     private(set) var inventory: [String] = []
     private(set) var active = Channels()
@@ -28,6 +53,7 @@ final class Sensor {
     func close() {
         disconnect()
         readable.removeAll()
+        formats.removeAll()
         inventory.removeAll()
         active = Channels()
         candidates = Channels()
@@ -63,8 +89,8 @@ final class Sensor {
         var values: [String: Double] = [:]
         values.reserveCapacity(readable.count)
         for key in readable {
-            if let data = request(.value, key) {
-                values[key] = Double(Float(bitPattern: data[12]))
+            if let format = formats[key], let data = request(.value, key, bytes: format.size) {
+                values[key] = format.decode(data[12])
             }
             // 唤醒或阻塞时丢弃跨越一个采样周期的整批数据。
             if connection == 0 || start.duration(to: .now) >= .seconds(1) {
@@ -185,7 +211,10 @@ final class Sensor {
         let keys = known ? Channels.verified.keys : discover()
         guard connection != 0 else { return false }
         for key in keys {
-            if let info = request(.metadata, key), info[7] == 4, info[8] == Self.code("flt ") {
+            if let info = request(.metadata, key),
+               let format = TemperatureFormat(type: info[8], bytes: info[7]),
+               !known || format == .float {
+                formats[key] = format
                 inventory.append(key)
             }
             if connection == 0 { return false }
@@ -195,7 +224,7 @@ final class Sensor {
             candidates = Channels(cpu: Self.cpu.filter(found.contains), gpu: Self.gpu.filter(found.contains),
                                   battery: Self.battery.filter(found.contains), other: Self.other.filter(found.contains))
         } else {
-            candidates = Channels.candidates(inventory)
+            candidates = Channels.candidates(inventory, intel: hardware.chip == "Intel")
         }
         readable = candidates.keys
         batteryExpected = Self.expectsBattery(hardware)
@@ -232,9 +261,9 @@ final class Sensor {
 
     // AppleSMC 非公开协议，本机实测 selector 2、80 字节、小端字序。
     // 仅枚举键名、取元数据或读值。按 32 位字定位，避免依赖 Swift 结构体填充。
-    private func request(_ query: Query, _ key: String, index: UInt32 = 0) -> [UInt32]? {
+    private func request(_ query: Query, _ key: String, index: UInt32 = 0, bytes: UInt32 = 4) -> [UInt32]? {
         input[0] = Self.code(key)
-        input[7] = query == .value ? 4 : 0
+        input[7] = query == .value ? bytes : 0
         input[10] = query.rawValue << 16  // 字节 42
         input[11] = index
         var size = 80

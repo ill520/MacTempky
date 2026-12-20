@@ -59,6 +59,24 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         }
         let area = strip.screen!.visibleFrame
         let middle = CGPoint(x: area.midX, y: area.midY)
+        let original = strip.frame
+        for interruptedBySleep in [false, true] {
+            send(.leftMouseDown, at: CGPoint(x: original.midX, y: original.midY))
+            send(.leftMouseDragged, at: middle)
+            precondition(!card.isVisible && strip.frame.contains(middle))
+            if interruptedBySleep {
+                center.post(name: NSWorkspace.willSleepNotification, object: nil)
+                center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+                center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+                center.post(name: NSWorkspace.didWakeNotification, object: nil)
+            } else {
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification,
+                                                object: NSApp)
+            }
+            send(.leftMouseUp, at: middle)
+            precondition(card.isVisible && strip.frame == original)
+        }
+        print("PASS 拖动中断屏、反序休眠唤醒和延迟松手恢复")
         let cases: [(PanelEdge, CGPoint)] = [
             (.left, CGPoint(x: area.minX + 1, y: area.midY)),
             (.top, CGPoint(x: area.midX, y: area.maxY - 1)),

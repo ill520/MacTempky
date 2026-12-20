@@ -12,12 +12,14 @@ struct Hardware: Sendable, Equatable {
 
     init(model: String, chip: String) {
         // Only permit Apple's model identifier shape. Never include arbitrary host strings.
-        self.model = model.range(of: #"^(iMac|Mac(BookAir|BookPro|mini|Pro|Book)?)[0-9]{1,3},[0-9]{1,3}\z"#,
+        self.model = model.range(of: #"^(iMac(Pro)?|Mac(BookAir|BookPro|mini|Pro|Book)?)[0-9]{1,3},[0-9]{1,3}\z"#,
                                  options: .regularExpression) != nil ? model : "unknown"
         let silicon = chip.range(of: #"^Apple M[1-5]( Pro| Max| Ultra)?\z"#,
                                  options: .regularExpression) != nil
-        self.chip = silicon ? chip : "unsupported"
-        if !silicon || self.model == "unknown" {
+        // Never put arbitrary processor brand strings in diagnostics.
+        let intel = chip.hasPrefix("Intel(R) Core(TM) ") || chip.hasPrefix("Intel(R) Xeon(R) ")
+        self.chip = silicon ? chip : (intel ? "Intel" : "unsupported")
+        if !(silicon || intel) || self.model == "unknown" {
             support = .unsupported
         } else if model == "Mac15,12" && chip == "Apple M3" {
             support = .verified
@@ -51,9 +53,20 @@ struct Channels {
         }
     }
 
-    static func candidates(_ keys: [String]) -> Channels {
+    static func candidates(_ keys: [String], intel: Bool = false) -> Channels {
         var groups = Channels()
         for key in Set(keys).sorted() where validName(key) {
+            if intel {
+                // Narrow hypotheses only. Do not classify all TC/TG enclosure sensors.
+                if key.range(of: #"^TC([0-9]C|0[DP]|XC)$"#, options: .regularExpression) != nil {
+                    groups.cpu.append(key)
+                } else if ["TG0D", "TG0P", "TG1D", "TG1P"].contains(key) {
+                    groups.gpu.append(key)
+                } else if Sensor.battery.contains(key) {
+                    groups.battery.append(key)
+                }
+                continue
+            }
             switch key.prefix(2) {
             case "Te", "Tp": groups.cpu.append(key)
             case "Tg": groups.gpu.append(key)

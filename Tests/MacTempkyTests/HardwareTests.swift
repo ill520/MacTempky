@@ -1,4 +1,5 @@
 func runHardwareTests() {
+    checkIntelDiscovery()
     precondition(Hardware(model: "Mac15,12", chip: "Apple M3").support == .verified)
     for generation in 1...5 {
         for suffix in ["", " Pro", " Max", " Ultra"] {
@@ -46,6 +47,37 @@ func runHardwareTests() {
     checkBatteryQualification()
     checkVerifiedChannels()
     checkExperimentalChannels()
+}
+
+private func checkIntelDiscovery() {
+    let host = Hardware(model: "MacBookPro16,1", chip: "Intel(R) Core(TM) i9 CPU")
+    precondition(host.support == .experimental && host.chip == "Intel")
+    precondition(Hardware(model: "iMacPro1,1", chip: "Intel(R) Xeon(R) W").support == .experimental)
+    typealias Format = Sensor.TemperatureFormat
+    precondition(Format(type: 0x73703738, bytes: 2) == .fixed)
+    precondition(Format(type: 0x73703738, bytes: 4) == nil)
+    precondition(Format(type: 0x666c7420, bytes: 2) == nil)
+    precondition(Format(type: 0, bytes: 4) == nil)
+    precondition(Format.float.decode(Float.nan.bitPattern) == nil)
+    precondition(Format.float.decode(Float(75.25).bitPattern) == 75.25)
+    precondition(Format.fixed.decode(0xabcd8032) == 50.5)
+    precondition(Format.fixed.decode(0x80ff) == -0.5)
+    let keys = ["TC0D", "TC1C", "TG0D", "TG0P", "TB0T", "Tg0C", "Tp00", "TCMz", "TC0D"]
+    let groups = Channels.candidates(keys, intel: true)
+    precondition(groups.cpu == ["TC0D", "TC1C"] && groups.gpu == ["TG0D", "TG0P"])
+    precondition(groups.battery == ["TB0T"] && groups.other.isEmpty)
+    precondition(Channels.candidates(keys).cpu == ["Tp00"])
+    var validation = ChannelValidation()
+    // The first three readings move by less than the 0.05°C qualification threshold.
+    for (round, sample) in [UInt32(0x0032), 0x0132, 0x0232, 0x2032, 0x3032].enumerated() {
+        var data = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, Format.fixed.decode(sample)!) })
+        data["TB0T"] = 32
+        if round == 4 { data["TC0D"] = nil; data["TC1C"] = -0.5 }
+        let reading = validation.evaluate(host, candidates: groups, inventory: keys,
+                                          values: data, reference: 32, batteryExpected: true)
+        precondition(reading.passedValidation == (round == 3))
+        if round == 4 { precondition(reading.cpuMax == nil && reading.diagnostic?.state == .partial) }
+    }
 }
 
 private func checkBatteryQualification() {

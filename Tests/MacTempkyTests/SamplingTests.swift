@@ -112,7 +112,7 @@ func runSamplingTests() {
         waitForSamples { results.count >= 3 }
         sampling.suspend()
         sampling.suspend()
-        precondition(launches == cycle)
+        precondition(launches == cycle, "恢复轮次 \(cycle)，启动 \(launches) 次，状态 \(results.compactMap { $0.diagnostic?.state.rawValue })")
         precondition(results.prefix(3) == [sample(41), sample(42), sample(43)])
         let count = results.count
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))

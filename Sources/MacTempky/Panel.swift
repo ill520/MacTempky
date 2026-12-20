@@ -118,6 +118,14 @@ struct PanelLayout {
     }
 }
 
+// Keep the saved preference while an external display is unplugged or asleep.
+enum DisplayChoice {
+    static func index(preferred: String?, keys: [String?]) -> Int? {
+        if let preferred, let match = keys.firstIndex(of: preferred) { return match }
+        return keys.indices.first
+    }
+}
+
 private extension NSScreen {
     var displayID: CGDirectDisplayID {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
@@ -323,6 +331,7 @@ final class PanelController: NSObject {
     private var position = UserDefaults.standard.object(forKey: "panel.position") as? Double ?? 0.5
     private var edge = PanelEdge(rawValue: UserDefaults.standard.string(forKey: "panel.edge") ?? "") ?? .right
     private var press: CGPoint?
+    private var dragOrigin: (String?, Double, PanelEdge)?
     private var grabOffset = CGPoint.zero
     private var originEdge = PanelEdge.right
     private var fromStrip = false
@@ -342,7 +351,7 @@ final class PanelController: NSObject {
         handle.setAccessibilityRole(.button)
         handle.setAccessibilityLabel("MacTempky 温度详情")
         cardWindow.hasShadow = true
-        NotificationCenter.default.addObserver(self, selector: #selector(reposition),
+        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reposition),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
@@ -381,16 +390,36 @@ final class PanelController: NSObject {
     }
 
     func setPaused(_ paused: Bool) {
-        if paused { history.flush() }
+        if paused {
+            cancelDrag()
+            history.flush()
+        }
         glow.setPaused(paused)
         if !paused { reposition() }
     }
 
+    // Screen changes and sleep may swallow mouseUp. Never persist an unfinished drop.
+    private func cancelDrag() {
+        guard let origin = dragOrigin else { return }
+        (display, position, edge) = origin
+        dragOrigin = nil
+        press = nil
+        dragging = false
+        render()
+        scheduleLeave()
+    }
+
+    @objc private func displaysChanged() {
+        cancelDrag()
+        reposition()
+    }
+
     @objc private func reposition() {
         guard !dragging else { return }
-        guard let screen = NSScreen.screens.first(where: { $0.displayKey == display }) ?? NSScreen.screens.first
-        else { return }
-        place(on: screen)
+        let screens = NSScreen.screens
+        guard let index = DisplayChoice.index(preferred: display, keys: screens.map({ $0.displayKey })),
+              !screens[index].visibleFrame.isEmpty else { return }
+        place(on: screens[index])
     }
 
     private func place(on screen: NSScreen, floatingAt point: CGPoint? = nil) {
@@ -452,6 +481,7 @@ final class PanelController: NSObject {
     }
 
     fileprivate func beginDrag(at point: CGPoint, from surface: NSView) {
+        dragOrigin = (display, position, edge)
         press = point
         fromStrip = surface === handle
         originEdge = edge
@@ -481,6 +511,7 @@ final class PanelController: NSObject {
 
     fileprivate func endDrag(at point: CGPoint) {
         guard press != nil else { return }
+        dragOrigin = nil
         if dragging { drag(to: point, dropping: true) }
         press = nil
         if dragging {

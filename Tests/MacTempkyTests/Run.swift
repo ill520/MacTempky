@@ -8,7 +8,9 @@ import AppKit
                 return
             }
             if argument == "--experimental-worker" {
-                let sensor = Sensor(hardware: Hardware(model: "Mac0,0", chip: Hardware.current.chip))
+                let host = Hardware.current
+                let sensor = Sensor(hardware: host.support == .verified
+                    ? Hardware(model: "Mac0,0", chip: host.chip) : host)
                 defer { sensor.close() }
                 SensorService.serve { sensor.read() }
                 return

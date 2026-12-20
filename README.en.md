@@ -7,12 +7,12 @@ A slim temperature indicator for any edge of a Mac display. The bar tracks the h
 ## Compatibility
 
 - **Tested** on a 13-inch MacBook Air (M3, 2024, Mac15,12) running macOS 27.0.1.
-- **Experimental** detection on other Apple M1–M5 Macs. Sensor availability and assignment vary. Intel and unidentified Macs are unsupported.
-- The minimum deployment target is macOS 14. Compilation for targets 14, 15, 26 and 27 was checked using SDK 27.0. Runtime coverage is limited to the tested machine above.
+- **Experimental** detection on other Apple M1–M5 Macs. Sensor availability and assignment vary. Intel Core and Xeon Macs have a separate experimental path with no hardware verification. Unidentified Macs are unsupported.
+- The minimum deployment target is macOS 14. Build targets are 14, 15, 26 and 27 for arm64 and 14, 15 and 26 for x86_64. Runtime coverage is limited to the tested machine above.
 
 ## Run
 
-1. On Apple silicon, install Apple's command line developer tools if needed. From the project folder, run `./build.sh` and then `open -g .build/release/MacTempky.app`. Quit older copies first. The app is ad hoc signed for local use.
+1. Install Apple's command line developer tools if needed. From the project folder, run `./build.sh` and then `open -g .build/release/MacTempky.app`. Quit older copies first. The default build targets the current architecture. Use `./build.sh --universal` for both architectures. Both builds use hardened runtime and an ad hoc signature for local use.
 2. Find the thin bar on the right edge of the screen. There is no main window or Dock icon. Hover to preview, click to pin, click again to collapse. Drag the bar to any edge and release to snap. The bar turns horizontal at the top and bottom and remembers its position. Dragging the detail panel moves it along the current edge. Both windows stay inside the system work area. An auto-hidden Dock can briefly cover the bar when revealed. Right-click to switch screens or quit.
 3. The interface is in Simplified Chinese. Choose 退出 to quit. Right-click and choose 导出兼容性报告… to save an optional JSON report. Review the file before sharing it.
 

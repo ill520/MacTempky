@@ -130,11 +130,13 @@ final class Sampling {
                 worker = try SensorWorker(argument: argument())
             }
             guard let worker, worker.process.isRunning else { fail(.unavailable); return }
-            started = now
+            // Time the request itself, not process creation on a cold or busy host.
+            let requestedAt = ProcessInfo.processInfo.systemUptime
+            started = requestedAt
             try worker.request { [weak self, weak worker] reply in
                 guard let self, let worker, self.worker === worker, self.timer != nil else { return }
                 self.started = nil
-                guard ProcessInfo.processInfo.systemUptime - now < self.timeout else {
+                guard ProcessInfo.processInfo.systemUptime - requestedAt < self.timeout else {
                     self.fail(.timeout)
                     return
                 }
