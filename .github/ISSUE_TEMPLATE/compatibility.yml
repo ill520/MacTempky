@@ -1,0 +1,44 @@
+name: 机型兼容性反馈 / Mac compatibility
+description: 反馈哪些温度能显示、哪些缺失，或描述停靠和唤醒问题。
+title: "[兼容性] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢测试！这里的信息会公开。请勿提交序列号、用户名、个人路径、历史数据库或完整系统报告。
+        This issue is public. Omit serial numbers, usernames, paths, temperature history and full system reports.
+  - type: input
+    id: hardware
+    attributes:
+      label: Mac 型号与芯片 / Model and chip
+      placeholder: MacBook Air 13-inch, M3 (2024)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: macOS 和 MacTempky 版本 / Versions
+      placeholder: macOS 27.0.1, MacTempky 1.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: 测试结果 / Result
+      options:
+        - 正常 / Works
+        - 部分读数缺失 / Missing readings
+        - 无法读取温度 / No readings
+        - 构建或启动失败 / Build or launch failed
+        - 停靠、多屏或唤醒异常 / Docking, displays or wake
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 实际表现与复现步骤 / Observations and steps
+      description: 哪些读数正常？遇到问题时做了什么？如涉及外接屏，请说明屏幕数量及排列方式。
+      placeholder: CPU 正常，GPU 显示不可用。合盖唤醒后仍然如此。
+    validations:
+      required: true
