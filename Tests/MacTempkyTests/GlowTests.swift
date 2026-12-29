@@ -25,10 +25,12 @@ func runGlowTests() {
     precondition(last == 130 && m.intensity(at: 5) == 1 && m.needsFrames(at: 5))
     m.update(80, at: 6)
     precondition(!m.electric)
-    m.update(80.01, at: 7)
-    precondition(m.electric)
-    m.update(79.99, at: 8)
-    precondition(!m.electric)
+    m.update(99.99, at: 6.5)
+    precondition(!m.electric && m.intensity(at: 6.9) == 0)
+    precondition(m.update(100, at: 7))
+    precondition(m.electric && m.intensity(at: 7.8) > 0)
+    precondition(m.update(99.99, at: 8))
+    precondition(!m.electric && m.intensity(at: 8) == 0)
     m.update(-2, at: 9)
     precondition(m.value(at: 9) == 0 && !m.needsFrames(at: 9))
     for missing: Double? in [nil, .nan, .infinity, -.infinity] {
@@ -39,7 +41,24 @@ func runGlowTests() {
 
     precondition(Palette.color(130) == Palette.color(145))
     precondition(Palette.color(90).redComponent > 0.95 && Palette.color(90).greenComponent < 0.2)
-    precondition(Palette.color(130).blueComponent == 1 && Palette.color(130).greenComponent == 0)
+    for (t, hex) in [(12, 0x74d6ff), (36, 0x32e97d), (50, 0xffbc37), (60, 0xff8e32)] {
+        let c = Palette.color(Double(t))
+        let rgb = [c.redComponent, c.greenComponent, c.blueComponent].reduce(0) { ($0 << 8) + Int(($1 * 255).rounded()) }
+        precondition(rgb == hex)
+    }
+    for i in 601...900 {
+        let t = Double(i) / 10
+        let a = Palette.color(t - 0.1), b = Palette.color(t)
+        precondition(b.redComponent == 1 && b.greenComponent < a.greenComponent && b.blueComponent <= a.blueComponent)
+    }
+    for i in 901...1000 {
+        let t = Double(i) / 10
+        let a = Palette.color(t - 0.1), b = Palette.color(t)
+        precondition(b.redComponent < a.redComponent && b.blueComponent > a.blueComponent)
+    }
+    let red = Palette.color(90), purple = Palette.color(100)
+    precondition(red.greenComponent < 0.07 && red.blueComponent < 0.07)
+    precondition(purple == Palette.color(130) && purple.blueComponent == 1 && purple.redComponent < 0.8)
     for t in 1...130 {
         let a = Palette.color(Double(t) - 0.001)
         let b = Palette.color(Double(t) + 0.001)
@@ -69,7 +88,7 @@ func runGlowTests() {
         let shell = view.layer!.sublayers![0]
         let fill = shell.sublayers![0].sublayers![0]
         let bolt = fill.sublayers![0]
-        if (temperature ?? 0) > 80 {
+        if (temperature ?? 0) >= 100 {
             let arc = bolt.animation(forKey: "contents") as! CAKeyframeAnimation
             precondition(arc.values?.count == 90 && arc.duration == 1.5)
             bolt.contents = arc.values![frame]
@@ -86,6 +105,7 @@ func runGlowTests() {
     }
     precondition(pixels(nil) != pixels(-2))
     precondition(pixels(80) == pixels(80, 15))
+    precondition(pixels(99.9) == pixels(99.9, 15))
     precondition(pixels(130) == pixels(150))
     let a = pixels(100), b = pixels(100, 15)
     precondition(a != b)
@@ -113,14 +133,23 @@ func runGlowTests() {
             precondition(filled.minY < 2 && abs(filled.maxY - 114) < 0.01)
         }
     }
-    gauge.update(90)
+    gauge.update(99.99)
+    gauge.update(100)
     gauge.frame = rect
     gauge.layoutSubtreeIfNeeded()
     let movingFill = gauge.layer!.sublayers![0].sublayers![0].sublayers![0]
+    precondition(movingFill.backgroundColor == purple.cgColor)
+    let transition = movingFill.animation(forKey: "backgroundColor") as! CAKeyframeAnimation
+    precondition((transition.values?.count ?? 0) > 2)
     precondition(movingFill.animation(forKey: "bounds") != nil)
     // 转向后电弧应继续播放。取每列最低不透明度排除电弧和粒子，核对底层渐变。
     let loop = movingFill.sublayers![0].animation(forKey: "contents") as! CAKeyframeAnimation
     let frames = loop.values as! [CGImage]
+    gauge.update(99.99)
+    precondition(movingFill.backgroundColor == Palette.color(99.99).cgColor)
+    precondition(movingFill.animation(forKey: "backgroundColor") != nil)
+    precondition(movingFill.sublayers![0].animation(forKey: "contents") == nil)
+    print("PASS 蓝绿橙不变，黄红紫连续渐变，100°C 电弧开关独立")
     precondition(frames.count == 90)
     for image in frames {
         let w = image.width, h = image.height

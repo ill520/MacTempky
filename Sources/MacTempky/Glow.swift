@@ -3,27 +3,27 @@ import QuartzCore
 
 @MainActor
 enum Palette {
-    // A 增强版温标的 sRGB 采样点。按温度在相邻颜色间连续插值。
+    // 图表、面板和动画共用连续色带，电弧单独按实测阈值开关。
     private static let stops: [(Double, Int)] = [
         (0, 0xffffff), (6, 0xb0eaff), (12, 0x74d6ff), (18, 0xa8fbdb),
         (20, 0xb2ffd1), (26, 0x93f8a6), (30, 0x65f590), (36, 0x32e97d),
         (38, 0x34e573), (44, 0x97de4c), (48, 0xe6d33f), (50, 0xffbc37),
-        (60, 0xff8e32), (70, 0xff6654), (80, 0xff506a), (90, 0xff228f),
-        (100, 0xf806d5), (110, 0xe603fb), (120, 0xd900ff), (130, 0xce00ff)
+        (60, 0xff8e32), (70, 0xff6031), (80, 0xff4025), (90, 0xff100f),
+        (95, 0xf51986), (GlowMotion.threshold, 0xba38ff)
     ]
 
     static func gradient(from low: Double, to high: Double) -> CGGradient? {
         guard high > low else { return nil }
         let ticks = [low] + stops.map(\.0).filter { $0 > low && $0 < high } + [high]
-        let colors = ticks.map { color($0).cgColor }
         let locations = ticks.map { CGFloat(($0 - low) / (high - low)) }
+        let colors = ticks.map { color($0).cgColor }
         return CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
                           colors: colors as CFArray, locations: locations)
     }
 
     static func color(_ temperature: Double) -> NSColor {
         guard temperature.isFinite else { return .secondaryLabelColor }
-        let t = min(130, max(0, temperature))
+        let t = min(GlowMotion.threshold, max(0, temperature))
         let i = stops.lastIndex { $0.0 < t } ?? 0
         let (low, a) = stops[i]
         let (high, b) = stops[i + 1]
@@ -39,6 +39,7 @@ enum Palette {
 
 /// 时间使用单调时钟。高温开关始终跟随新样本，动画只影响视觉读数。
 struct GlowMotion {
+    static let threshold = 100.0
     private(set) var start = 0.0
     private var target: Double?
     private var startPower = 0.0
@@ -46,7 +47,7 @@ struct GlowMotion {
     private var began = 0.0
     private(set) var duration = 0.0
 
-    var electric: Bool { (target ?? 0) > 80 }
+    var electric: Bool { (target ?? 0) >= Self.threshold }
 
     @discardableResult
     mutating func update(_ reading: Double?, at time: Double) -> Bool {
@@ -59,10 +60,11 @@ struct GlowMotion {
         if let target {
             if target == next { return false }
             // 只忽略相对上次目标的微小摆动。不可吞掉跨阈值、归零或满量程。
-            if abs(next - target) < 0.12, electric == (reading > 80),
+            if abs(next - target) < 0.12, electric == (next >= Self.threshold),
                min(target, next) > 0, max(target, next) < 130 { return false }
         }
-        let power = sqrt(max(0, (next - 80) / 50))
+        let power = next >= Self.threshold
+            ? 0.45 + 0.55 * sqrt((next - Self.threshold) / (130 - Self.threshold)) : 0
         startPower = target == nil ? power : intensity(at: time)
         targetPower = power
         start = next == 0 ? 0 : (value(at: time) ?? next)

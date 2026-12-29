@@ -87,6 +87,54 @@ func runHistoryTests() throws {
     blocked.record(42, at: now)
     let fallback = snapshot(blocked, at: now)
     precondition(fallback.storageFailed && fallback.high?.degrees == 42)
+    let sleepFile = directory.appendingPathComponent("sleep.sqlite")
+    let sleep = TemperatureHistory(file: sleepFile, now: now)
+    sleep.record(60, battery: 34, at: now)
+    sleep.record(62, battery: 65, at: now + 1)
+    sleep.record(nil, at: now + 2)
+    sleep.didWake(at: now + 14400)
+    sleep.record(43, battery: 32, at: now + 14400)
+    sleep.flush(at: now + 14400)
+    let filled = snapshot(sleep, at: now + 14400)
+    precondition(filled.bridges.count == 1 && filled.low?.degrees == 43 && filled.high?.degrees == 62)
+    let bridge = filled.bridges[0]
+    precondition(bridge.first == filled.runs.first?.last && bridge.last == filled.runs.last?.first)
+    let middle = filled.cursor(at: now + 7200, tolerance: 0)
+    precondition(middle.estimated && abs(middle.point!.degrees - 31.5) < 0.1)
+    precondition(filled.cursor(at: now + 1.1, tolerance: 0.2).point == filled.high)
+    let stored = try HistoryDatabase(file: sleepFile).load(at: now + 14400)
+    precondition(stored.count == 3 && stored.last!.followsSleep)
+    let cold = TemperaturePlot(points: stored[...], now: now + 14400)
+    let interpolated = cold.cursor(at: now + 7200, tolerance: 0)
+    precondition(interpolated.estimated && (43...62).contains(interpolated.point!.degrees))
+    precondition(TemperaturePlot(points: stored[...], now: now + 14400, batteryMedian: 33).bridges.count == 1)
+    let unknown = TemperaturePlot(points: series.points, now: now + 2, batteryMedian: 33)
+    precondition(unknown.cursor(at: now + 1.5, tolerance: 0).estimated)
+    sleep.record(nil, at: now + 14401)
+    sleep.record(90, at: now + 14700)
+    let missing = snapshot(sleep, at: now + 14700)
+    precondition(missing.cursor(at: now + 14500, tolerance: 0).estimated)
+    let expired = snapshot(sleep, at: now + 86402)
+    precondition(expired.runs.first?.first?.time == now + 14400)
+    precondition(expired.bridges.allSatisfy { $0.first!.time >= now + 2 })
+    let batteryOnly = TemperatureHistory(file: nil, now: now)
+    batteryOnly.record(nil, battery: 26, at: now)
+    batteryOnly.record(nil, battery: 28, at: now + 60)
+    let only = snapshot(batteryOnly, at: now + 60)
+    precondition(only.low == nil && only.high == nil && only.runs.isEmpty)
+    precondition(only.cursor(at: now + 30, tolerance: 0).point?.degrees == 27)
+    precondition(snapshot(batteryOnly, at: now + 86461).bridges.isEmpty)
+    let delayed = TemperatureHistory(file: nil, now: now)
+    delayed.record(85, battery: 30, at: now)
+    delayed.record(nil, battery: 24, at: now + 15000)
+    delayed.didWake(at: now + 36000)
+    delayed.record(65, battery: 34, at: now + 36030)
+    let late = snapshot(delayed, at: now + 36030)
+    precondition(!late.runs.last!.first!.followsSleep)
+    let during = late.cursor(at: now + 15000, tolerance: 0)
+    precondition(during.estimated && abs(during.point!.degrees - 24) < 0.1)
+    checkGapRendering(now: now)
+    print("PASS 休眠、普通缺测、延迟唤醒、重启、纯电池、过期清理和连续曲线像素")
     checkChartPalette()
     let graph = CGRect(x: 35, y: 26, width: 198, height: 51)
     precondition(TemperatureChart.y(for: -10, in: graph) == graph.maxY)
@@ -110,6 +158,56 @@ func runHistoryTests() throws {
 }
 
 @MainActor
+private func checkGapRendering(now: Double) {
+    // A long ordinary break, a narrow measured hot interval, sleep, a short retry and both edges.
+    let origin = now - TemperatureSeries.day
+    var series = TemperatureSeries()
+    for (a, b, degrees) in [(60, 13800, 75.0), (51000, 52020, 112.0),
+                            (66000, 72000, 45.0), (72003, 83400, 86.0)] {
+        for second in a...b {
+            if second == 72003 { _ = series.record(nil, at: origin + 72002) }
+            _ = series.record(degrees, at: origin + Double(second), afterSleep: second == 66000)
+        }
+    }
+    let plot = TemperaturePlot(points: series.points, now: now, batteryMedian: 26)
+    precondition(plot.runs.count == 4 && plot.bridges.count == 5)
+    precondition(plot.bridges.filter { $0.last?.followsSleep == true }.count == 1)
+    precondition(plot.low?.degrees == 45 && plot.high?.degrees == 112)
+    precondition(abs(plot.cursor(at: origin + 32400, tolerance: 0).point!.degrees - 26) < 0.1)
+    let hot = plot.cursor(at: origin + 51500, tolerance: 0)
+    precondition(hot.point?.degrees == 112 && !hot.estimated)
+    precondition(plot.cursor(at: origin + 72001, tolerance: 0).estimated)
+    let noBattery = TemperaturePlot(points: series.points, now: now, batteryMedian: .nan)
+    precondition(noBattery.cursor(at: origin, tolerance: 0).estimated && noBattery.cursor(at: now, tolerance: 0).estimated)
+    precondition(noBattery.cursor(at: origin + 32400, tolerance: 0).estimated)
+    let empty = TemperaturePlot(points: [], now: now, batteryMedian: .infinity)
+    precondition(empty.bridges.isEmpty && empty.cursor(at: now, tolerance: 0).point == nil)
+    for i in 0...396 {
+        let value = plot.cursor(at: origin + 86400 * Double(i) / 396, tolerance: 0)
+        precondition(value.point?.degrees.isFinite == true)
+        precondition(noBattery.cursor(at: origin + 86400 * Double(i) / 396, tolerance: 0).point?.degrees.isFinite == true)
+    }
+    let view = TemperatureChart(frame: CGRect(x: 0, y: 0, width: 238, height: 97))
+    view.present(plot)
+    let width = 476, height = 194
+    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                        bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.translateBy(x: 0, y: CGFloat(height))
+    ctx.scaleBy(x: 2, y: -2)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+    view.draw(view.bounds)
+    NSGraphicsContext.restoreGraphicsState()
+    let pixels = ctx.data!.assumingMemoryBound(to: UInt8.self)
+    for x in 70..<466 {
+        // The translucent fill and grid alone cannot satisfy this check.
+        precondition((52...154).contains { y in pixels[(y * width + x) * 4 + 3] > 185 },
+                     "温度曲线有空白列 \(x)")
+    }
+}
+
+@MainActor
 private func checkChartPalette() {
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     // Use a tenth of a degree per pixel to limit rasterization error near steep stops.
@@ -120,10 +218,10 @@ private func checkChartPalette() {
     context.drawLinearGradient(gradient, start: CGPoint(x: 0.5, y: 0),
                                end: CGPoint(x: 1400.5, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
-    for t in -10...130 {
-        let color = Palette.color(Double(t))
+    for index in Array(stride(from: 0, through: 1400, by: 10)) + [1099, 1101] {
+        let color = Palette.color(Double(index) / 10 - 10)
         for (i, channel) in [color.redComponent, color.greenComponent, color.blueComponent].enumerated() {
-            precondition(abs(Double(pixels[(t + 10) * 10 * 4 + i]) - channel * 255) < 3)
+            precondition(abs(Double(pixels[index * 4 + i]) - channel * 255) < 3, "温标像素不一致，位置 \(index)")
         }
     }
 }

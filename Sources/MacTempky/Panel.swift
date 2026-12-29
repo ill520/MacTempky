@@ -142,6 +142,14 @@ private final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    // Non-key panels may skip delivery of mouseMoved to the hit-tested subview.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .mouseMoved, let card = contentView as? DetailCard {
+            card.chart.track(event)
+        }
+        super.sendEvent(event)
+    }
+
     init(_ surface: PanelSurface) {
         super.init(contentRect: surface.bounds, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
@@ -206,8 +214,19 @@ private final class DetailCard: PanelSurface {
     private var values = [NSTextField]()
     override var isFlipped: Bool { true }
 
+    // PanelSurface owns hit testing so dragging over the graph still moves the panel.
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        chart.track(event)
+    }
+    override func mouseExited(with event: NSEvent) {
+        chart.clearCursor()
+        super.mouseExited(with: event)
+    }
+
     init() {
         super.init(frame: CGRect(origin: .zero, size: PanelLayout.cardSize))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseMoved], owner: self))
         autoresizesSubviews = false
         appearance = NSAppearance(named: .darkAqua)
         let background = CAGradientLayer()
@@ -373,7 +392,7 @@ final class PanelController: NSObject {
 
     func update(_ reading: Reading) {
         latest = reading
-        history.record(reading.peak)
+        history.record(reading.peak, battery: reading.battery)
         // Recheck the work area on the existing sampling cadence when Dock settings change.
         if !dragging, stripWindow.isVisible { reposition() }
         glow.update(reading.peak)
@@ -389,13 +408,16 @@ final class PanelController: NSObject {
         }
     }
 
-    func setPaused(_ paused: Bool) {
+    func setPaused(_ paused: Bool, afterSleep: Bool = false) {
         if paused {
             cancelDrag()
             history.flush()
         }
         glow.setPaused(paused)
-        if !paused { reposition() }
+        if !paused {
+            if afterSleep { history.didWake() }
+            reposition()
+        }
     }
 
     // Screen changes and sleep may swallow mouseUp. Never persist an unfinished drop.
@@ -443,6 +465,7 @@ final class PanelController: NSObject {
             refreshDetail()
             cardWindow.orderFrontRegardless()
         } else {
+            detail.chart.clearCursor()
             cardWindow.orderOut(nil)
         }
     }

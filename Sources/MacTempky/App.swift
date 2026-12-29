@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sleeping = false
     private var displaysAsleep = false
     private var suspended = false
+    private var sleptDuringPause = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let center = NSWorkspace.shared.notificationCenter
@@ -23,7 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func powerChanged(_ event: Notification) {
         switch event.name {
-        case NSWorkspace.willSleepNotification: sleeping = true
+        case NSWorkspace.willSleepNotification:
+            sleeping = true
+            sleptDuringPause = true
         case NSWorkspace.didWakeNotification: sleeping = false
         case NSWorkspace.screensDidSleepNotification: displaysAsleep = true
         case NSWorkspace.screensDidWakeNotification: displaysAsleep = false
@@ -37,7 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel?.setPaused(true)
             panel?.update(.missing)
         } else {
-            panel?.setPaused(false)
+            panel?.setPaused(false, afterSleep: sleptDuringPause)
+            sleptDuringPause = false
             sampling.resume()
         }
     }

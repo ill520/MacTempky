@@ -184,7 +184,18 @@ final class LiveTest: NSObject, NSApplicationDelegate {
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
                 }
                 precondition(graph.plot!.runs.count >= 2)
-                print("PASS 原尺寸四方块、实时曲线刷新和休眠断线")
+                precondition(graph.plot!.runs.contains { $0.first?.followsSleep == true })
+                if batteryExpected { precondition(!graph.plot!.bridges.isEmpty) }
+                let local = CGPoint(x: 120, y: 46)
+                let event = NSEvent.mouseEvent(with: .mouseMoved, location: graph.convert(local, to: nil),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: card.windowNumber,
+                    context: nil, eventNumber: 7, clickCount: 0, pressure: 0)!
+                card.sendEvent(event)
+                precondition(graph.cursorX.map { abs($0 - local.x) < 0.1 } == true, "面板未转发图表坐标")
+                graph.displayIfNeeded()
+                view.mouseExited(with: event)
+                precondition(graph.cursorX == nil)
+                print("PASS 四方块、实时曲线、模拟休眠恢复和轴坐标绘制")
                 testDocking()
                 clickStrip()
                 precondition(!card.isVisible)

@@ -2,7 +2,7 @@
 
 A slim temperature bar for the edge of your Mac display. Hover to see CPU, GPU and battery readings alongside the last 24 hours of temperature history.
 
-[**Download 1.2.0 beta source**](https://github.com/ill520/MacTempky/releases/download/v1.2.0-beta.1/MacTempky-1.2.0-beta.1-source.zip) · [Install](#install) · [Compatibility](#compatibility) · [Report a Mac](https://github.com/ill520/MacTempky/issues/new?template=compatibility.yml) · [简体中文](README.md)
+[**Download latest source (1.2.1)**](https://github.com/ill520/MacTempky/archive/refs/heads/main.zip) · [Install](#install) · [Compatibility](#compatibility) · [Report a Mac](https://github.com/ill520/MacTempky/issues/new?template=compatibility.yml) · [简体中文](README.md)
 
 ![MacTempky showing four live readings, the 24-hour chart and a slim bar on the right edge](docs/images/cover.png)
 
@@ -13,7 +13,7 @@ A slim temperature bar for the edge of your Mac display. Hover to see CPU, GPU a
 > This beta ships as source. Build it once on your Mac. There is no notarized installer yet. Check [hardware coverage](#compatibility) before getting started.
 
 1. **Prepare your Mac.** If you have neither Xcode nor Apple's Command Line Tools, open Terminal, run `xcode-select --install` and follow [Apple's instructions](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/).
-2. **Download and unzip.** Get `MacTempky-1.2.0-beta.1-source.zip` from the [release page](https://github.com/ill520/MacTempky/releases/tag/v1.2.0-beta.1). Quit any older copy of MacTempky first.
+2. **Download and unzip.** Download [MacTempky-main.zip](https://github.com/ill520/MacTempky/archive/refs/heads/main.zip) and unzip it. Quit any older copy of MacTempky first.
 3. **Launch.** Double-click **启动.command** inside the extracted folder. Once the build finishes, look halfway down the **right edge** of the screen. The app has no main window or Dock icon. Its interface is in Simplified Chinese.
 
 <details>
@@ -48,11 +48,13 @@ The windows use the space available around the Dock and menu bar. An auto-hidden
 
 The app polls AppleSMC about once per second, without elevated privileges. Sensor keys use an undocumented format. The tested profile includes up to 68 CPU, 12 GPU, 3 battery and 58 other channels. Averages are per channel. Multiple channels may reflect the same sensor. The battery value is the highest eligible battery reading. The headline includes every eligible component, so it can exceed all four displayed values.
 
-A gray cross means neither CPU nor GPU currently has a valid reading. A corroborated battery value can still appear in the panel. 不可用 means unavailable. 部分测点 means partial coverage. 实验最高 indicates experimental assignment. The bar fills upwards or from left to right and saturates at 130°C. A clipped lightning effect activates above 80°C. Neither threshold represents a system thermal alert.
+A gray cross means neither CPU nor GPU currently has a valid reading. A corroborated battery value can still appear in the panel. 不可用 means unavailable. 部分测点 means partial coverage. 实验最高 indicates experimental assignment. The bar fills upwards or from left to right and saturates at 130°C. The color transitions from yellow and orange to vivid red at 90°C and purple at 100°C. The lightning effect starts at 100°C. All colors and effects are visual cues only.
 
 A separate local worker handles sensor access, so Activity Monitor may show two processes. If a request stalls for about two seconds, the UI clears stale values and attempts to restart the worker. Repeated failures increase the retry delay. After twelve consecutive samples without CPU or GPU readings, the worker waits ten seconds before rediscovering channels.
 
-The chart shows up to 24 hours of sampled peaks using the bar's temperature colors. It starts with a one-minute axis and grows as data accumulates. Dense samples are averaged for display while the actual high and low points remain visible. Hover over the chart for their times. Gaps indicate missing samples, sleep or time outside the app.
+The chart shows up to 24 hours of sampled peaks using the bar's temperature colors. It starts with a one-minute axis and grows as data accumulates. Hover for time on the horizontal axis and temperature on the vertical axis. The cursor follows the smoothed curve and snaps to the recorded high and low.
+
+The chart estimates missing intervals, including restarts, short disruptions and the edges of the visible range. Hover shows ≈ for estimates. A moon marks wider confirmed sleep intervals only. The curve uses battery readings from within each gap first, then the rolling 24-hour battery median with a 1.5°C reduction for confirmed sleep. Battery references are sampled at most once a minute and kept in memory only. Without battery data the curve interpolates between readings or extends the closest reading at the edge. When no sensor data is available the chart waits for a reading. Estimates never replace live readings, affect recorded extrema or enter the history database.
 
 The vertical scale stays fixed from −10°C to 130°C with a midpoint at 60°C. Higher readings appear at the top of the plot. The peak label and local history keep the actual value.
 

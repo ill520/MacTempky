@@ -5,6 +5,7 @@ struct TemperaturePoint: Sendable, Equatable {
     let time: TimeInterval
     let degrees: Double
     let startsRun: Bool
+    var followsSleep = false
 }
 
 struct TemperatureSeries {
@@ -28,14 +29,15 @@ struct TemperatureSeries {
         if points.startIndex > 4096 { points = Array(points)[...] }
     }
 
-    mutating func record(_ degrees: Double?, at now: TimeInterval) -> TemperaturePoint? {
+    mutating func record(_ degrees: Double?, at now: TimeInterval, afterSleep: Bool = false) -> TemperaturePoint? {
         trim(at: now)
         guard let degrees, Sensor.componentRange.contains(degrees) else {
             interrupted = true
             return nil
         }
         let gap = points.last.map { now - $0.time } ?? .infinity
-        let point = TemperaturePoint(time: now, degrees: degrees, startsRun: interrupted || gap > 3)
+        let point = TemperaturePoint(time: now, degrees: degrees, startsRun: interrupted || gap > 3 || afterSleep,
+                                     followsSleep: afterSleep && !points.isEmpty)
         if gap == 0 { return nil }
         points.append(point)
         interrupted = false
@@ -105,7 +107,8 @@ final class HistoryDatabase {
             for point in points where point.time > cutoff && point.time <= now {
                 sqlite3_bind_double(insert, 1, point.time)
                 sqlite3_bind_double(insert, 2, point.degrees)
-                sqlite3_bind_int(insert, 3, point.startsRun ? 1 : 0)
+                // Older readers already treat every nonzero value as a break.
+                sqlite3_bind_int(insert, 3, point.followsSleep ? 2 : (point.startsRun ? 1 : 0))
                 guard sqlite3_step(insert) == SQLITE_DONE else { throw Failure.database }
                 sqlite3_reset(insert)
             }
@@ -130,8 +133,9 @@ final class HistoryDatabase {
             guard time > now - TemperatureSeries.day, time <= now,
                   Sensor.componentRange.contains(value) else { continue }
             let gap = result.last.map { time - $0.time > 3 } ?? true
-            result.append(TemperaturePoint(time: time, degrees: value,
-                                           startsRun: gap || sqlite3_column_int(query, 2) != 0))
+            let reason = sqlite3_column_int(query, 2)
+            result.append(TemperaturePoint(time: time, degrees: value, startsRun: gap || reason != 0,
+                                           followsSleep: reason == 2 && !result.isEmpty))
         }
     }
 }
@@ -144,6 +148,9 @@ final class TemperatureHistory: @unchecked Sendable {
     private var pending: [TemperaturePoint] = []
     private var lastSave = 0.0
     private var storageFailed = false
+    private var wakeTime: TimeInterval?
+    // One reference per minute, in memory only. Never write battery readings or estimates to SQLite.
+    private var batterySamples: [(time: TimeInterval, value: Double)] = []
 
     static var localFile: URL? {
         #if MACTEMPKY_TESTS
@@ -167,9 +174,30 @@ final class TemperatureHistory: @unchecked Sendable {
         }
     }
 
-    func record(_ temperature: Double?, at now: TimeInterval = Date().timeIntervalSince1970) {
+    func didWake(at now: TimeInterval = Date().timeIntervalSince1970) {
+        queue.async { [self] in wakeTime = now }
+    }
+
+    private func trimBattery(at now: TimeInterval) {
+        while let first = batterySamples.first, first.time <= now - TemperatureSeries.day {
+            batterySamples.removeFirst()
+        }
+        while let last = batterySamples.last, last.time > now { batterySamples.removeLast() }
+    }
+
+    func record(_ temperature: Double?, battery: Double? = nil, at now: TimeInterval = Date().timeIntervalSince1970) {
         queue.async { [self] in
-            if let point = series.record(temperature, at: now), database != nil { pending.append(point) }
+            trimBattery(at: now)
+            if let battery, Sensor.batteryRange.contains(battery),
+               now - (batterySamples.last?.time ?? -.infinity) >= 60 {
+                batterySamples.append((now, battery))
+            }
+            let woke = wakeTime.map { (0...15).contains(now - $0) } ?? false
+            if let point = series.record(temperature, at: now, afterSleep: woke) {
+                wakeTime = nil
+                if database != nil { pending.append(point) }
+            }
+            if !woke { wakeTime = nil }
             if now < lastSave || now - lastSave >= 30 { save(at: now) }
         }
     }
@@ -191,7 +219,11 @@ final class TemperatureHistory: @unchecked Sendable {
                   _ receive: @escaping @MainActor @Sendable (TemperaturePlot) -> Void) {
         queue.async { [self] in
             series.trim(at: now)
-            let plot = TemperaturePlot(points: series.points, now: now, storageFailed: storageFailed)
+            trimBattery(at: now)
+            let sorted = batterySamples.map(\.value).sorted()
+            let median = sorted.isEmpty ? nil : (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+            let plot = TemperaturePlot(points: series.points, now: now, storageFailed: storageFailed,
+                                       batteryMedian: median, batterySamples: batterySamples)
             DispatchQueue.main.async { receive(plot) }
         }
     }

@@ -42,7 +42,7 @@ For experimental profiles, four-byte floats and two-byte sp78 values are conside
 
 1. 在目标 Mac 上从干净目录构建，运行 `./test.sh --live` 和 `./test.sh --probe`。记录系统版本、机型、是否缺测。实验检测通过不能证明传感器位置准确。
 2. 连接第二块屏幕，分别调整左右顺序和缩放，拖到四边。拖动途中拔下外接屏，检查悬浮条回到可见区域。重连时应恢复上次保存的停靠位置。
-3. 正常休眠后唤醒，检查旧读数已清空、恢复采样、曲线保留断点。合盖外接屏模式可能不会使机器休眠。模拟通知只覆盖程序逻辑。
+3. 正常休眠后唤醒，检查旧读数已清空、采样已恢复。将鼠标移到曲线缺测段，确认估算读数带有 ≈ 且未计入实测峰谷。合盖外接屏模式可能不会使机器休眠。模拟通知只覆盖程序逻辑。
 
 Test on the target Mac with external display changes and actual sleep and wake. Synthetic events do not prove hardware compatibility.
 
